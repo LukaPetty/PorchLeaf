@@ -10,12 +10,16 @@
   <!-- The page may only load its own files and talk to the server it came from, never to another one. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <!-- On an iPhone Home Screen: the icon and its name. There is no status bar tag on purpose, see #top in style/base.css. -->
+  <link rel="apple-touch-icon" href="icon-phone.png">
+  <meta name="apple-mobile-web-app-title" content="PorchLeaf">
   <link rel="stylesheet" href="style/base.css">
   <link rel="stylesheet" href="style/controls.css">
   <link rel="stylesheet" href="style/pages.css">
   <script type="module" src="app/main.js"></script>
 </head>
 <body>
+  <div id="top" aria-hidden="true"></div>
   <main id="page"><p class="lead">Starting. If this stays here, open the page through the small web server described in the README. Opening the file directly doesn’t work, and the page needs JavaScript.</p></main>
   <nav id="bar" class="nav" aria-label="Pages"></nav>
 </body>

@@ -92,7 +92,7 @@ It uses Python's built-in web server, which isn't made for the open internet. Ev
 | Which tabs and blocks show, list names, camera names | Edit `config.js` |
 | Your own chat page | Put its address in `chatAddress` in `config.js`. The Chat tab then opens it |
 | The made-up data | Edit `sample-data.js`, then use **Start over** in Settings |
-| The logo | Edit `houseLeaf` in `app/drawings.js`, and `icon.svg` |
+| The logo | Edit `houseLeaf` in `app/drawings.js`, `icon.svg`, and `icon-phone.png` for the iPhone Home Screen |
 | Where data comes from | See below |
 | What the home server may send | Add new page files to `FILES` in `server/porchleaf.py` |
 

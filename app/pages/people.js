@@ -1,6 +1,6 @@
 /* Who lives here, the devices you are signed in on, invites and your password. */
 import {h, icon, toast} from '../controls.js';
-import {head, sheet, count, when, field, secretField, sure} from '../parts.js';
+import {head, sheet, count, when, field, secretField, newSecretField, sure, refusal, refuse, working} from '../parts.js';
 
 export default function (main, {household, person}) {
   const top = head('People'), people = h('div', {class: 'results'}), devices = h('div', {class: 'results'}), invites = h('div', {class: 'results'});
@@ -23,14 +23,13 @@ export default function (main, {household, person}) {
   }
   const owner = person.owner ? [h('button', {class: 'b plain', onclick: invite}, icon('plus'), 'Invite someone'), invites] : [];
 
-  const old = secretField('Current password', 'current-password'), next = secretField('New password', 'new-password'), says = h('p', {class: 'says-no', role: 'alert'});
+  const old = secretField('Current password', 'current-password'), next = newSecretField('New password'), says = refusal();
   const save = h('button', {class: 'b', type: 'submit'}, 'Change password'); save.type = 'submit';
-  const form = h('form', {class: 'card names'}, old.el, next.el, h('p', {class: 'fine'}, 'At least 12 characters. Your other devices are signed out.'), says, save);
+  const form = h('form', {class: 'card names'}, old.el, next.el, h('p', {class: 'fine'}, 'Your other devices are signed out.'), says, save);
   form.addEventListener('submit', async e => {
-    e.preventDefault(); if (save.disabled) return; if (!old.input.value || !next.input.value) { says.textContent = 'Fill in both fields first.'; return; }
-    save.disabled = true; says.textContent = '';
-    try { await household.changePassword(old.input.value, next.input.value); old.input.value = next.input.value = ''; toast('Password changed'); await load(); }
-    catch (error) { says.textContent = error.message; } finally { save.disabled = false; }
+    e.preventDefault(); if (save.disabled) return; const missing = [old, next].find(f => !f.input.value); if (missing) { refuse(missing, 'Fill this in first.'); return; }
+    if (next.short()) { refuse(next, 'This password is too short. Use at least 12 characters.'); return; }
+    await working(save, says, {wrong: old, password: next}, async () => { await household.changePassword(old.input.value, next.input.value); old.input.value = ''; next.clear(); toast('Password changed'); await load(); });
   });
 
   const over = words => h('h2', {class: 'over'}, words);

@@ -42,6 +42,33 @@ export function secretField(name, autocomplete) {
   const show = h('button', {class: 'b', 'aria-label': 'Show the ' + name.toLowerCase(), 'aria-pressed': 'false', onclick: () => { const on = input.type === 'password'; input.type = on ? 'text' : 'password'; show.textContent = on ? 'Hide' : 'Show'; show.setAttribute('aria-pressed', String(on)); }}, 'Show');
   return {input, el: h('div', {class: 'secret'}, el, show)};
 }
+/* A new password, with a line that counts along while you type. */
+const LEAST = 12, long = value => [...value.normalize('NFC')].length;
+export function newSecretField(name) {
+  const hint = h('p', {class: 'fine'}), made = secretField(name, 'new-password');
+  const say = () => { const n = long(made.input.value); hint.textContent = !n ? 'At least ' + LEAST + ' characters. A few unrelated words work well.' : n < LEAST ? n + ' of ' + LEAST + ' characters' : 'Long enough. A few unrelated words work well.'; };
+  made.input.addEventListener('input', say); say();
+  return {...made, el: h('div', {class: 'new-secret'}, made.el, hint), short: () => long(made.input.value) < LEAST, clear() { made.input.value = ''; say(); }};
+}
+/* Why something was refused. It stands right above the field it is about, so a phone's keyboard can't hide it, and goes away once you type there. */
+let boxes = 0;
+export const refusal = (words = '') => h('p', {class: 'says-no', role: 'alert'}, words);
+function show(box, words, from = box) { box.textContent = words; from.scrollIntoView({block: 'start', behavior: 'instant'}); replay(box, 'nudge'); }
+export function refuse(field, words) {
+  if (!field.no) {
+    field.no = refusal(); field.no.id = 'no' + ++boxes; field.el.before(field.no);
+    field.input.addEventListener('input', () => { field.no.textContent = ''; field.input.removeAttribute('aria-invalid'); field.input.removeAttribute('aria-describedby'); });
+  }
+  field.input.setAttribute('aria-invalid', 'true'); field.input.setAttribute('aria-describedby', field.no.id);
+  field.input.focus({preventScroll: true}); show(field.no, words);
+}
+/* Sends a form and shows that it is busy. "about" says which field a refusal belongs to; anything else goes in the box at the button. */
+export async function working(button, box, about, work) {
+  const words = button.textContent, seen = new Promise(done => setTimeout(done, 400)); button.disabled = true; button.textContent = 'Working…'; box.textContent = '';
+  let problem = null; try { await work(); } catch (error) { problem = error; await seen; }
+  button.disabled = false; button.textContent = words; if (!problem) return;
+  if (Object.hasOwn(about, problem.code)) refuse(about[problem.code], problem.message); else show(box, problem.message);
+}
 /* A button that asks once more before it does something. */
 export function sure(words, again, cls, work) {
   let timer = 0; const button = h('button', {class: 'b ' + cls, onclick: () => { if (button.textContent === again) { clearTimeout(timer); work(); return; } button.textContent = again; timer = setTimeout(() => { button.textContent = words; }, 5000); }}, words);

@@ -249,7 +249,7 @@ class Walls(Base):
     def test_only_listed_files(self):
         sam = self.owner(); (self.dir / 'data' / 'x').write_text('x')
         for path in ('/server/porchleaf.py', '/.git/config', '/.git/HEAD', '/.gitignore', '/README.md', '/package.json', '/tests/server_test.py', '/app/', '/app', '/app/../config.js', '/../data/home.db', '/%2e%2e/etc/passwd', '/app/%2e%2e/README.md', '/..%2f..%2fetc/passwd', '//etc/passwd', '/app\\..\\README.md', '/home.db', '/app/main.js/', '/app/main.js%00', '/APP/main.js', 'http://127.0.0.1/README.md', '/api', '/api/', '/api/me/', '/api/people/..'): self.assertEqual(sam.ask(path)[0], 404, path)
-        used = {'/index.html', '/icon.svg', *('/' + str(p.relative_to(ROOT)) for folder in ('app', 'style', 'fonts') for p in (ROOT / folder).rglob('*') if p.is_file())}; self.assertEqual({p for p in used if sam.ask(p)[0] != 200}, set())   # nothing the page needs is missing
+        used = {'/index.html', '/icon.svg', '/icon-phone.png', *('/' + str(p.relative_to(ROOT)) for folder in ('app', 'style', 'fonts') for p in (ROOT / folder).rglob('*') if p.is_file())}; self.assertEqual({p for p in used if sam.ask(p)[0] != 200}, set())   # nothing the page needs is missing
         self.assertEqual(set(leaf.FILES) - used - {'/', '/config.js', '/sample-data.js'}, set()); self.assertEqual(sam.ask('/app/has-server.js')[1], b'export default true;\n'); self.assertEqual(sam.ask('/app/main.js?x=1')[0], 200)
     def test_other_websites_are_refused(self):
         sam = self.owner()

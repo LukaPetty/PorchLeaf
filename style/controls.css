@@ -9,7 +9,7 @@
  :where(.b,.bit,.days .b){transition:border-radius .5s var(--spring),scale .5s var(--spring),background-color .2s}
  :where(.b,.bit):active{border-radius:13px;scale:.95;transition-duration:.12s}
 }
-:where(.type){position:sticky;top:calc(max(8px,env(safe-area-inset-top)) + var(--fl-top,0px));z-index:20;margin:12px 0 14px;background:var(--soft);color:var(--ink);border-radius:32px;padding:6px;box-shadow:0 0 0 6px var(--paper);transition:border-radius .5s var(--spring)}
+:where(.type){position:sticky;top:calc(max(8px,env(safe-area-inset-top)) + var(--under,0px) + var(--fl-top,0px));z-index:20;margin:12px 0 14px;background:var(--soft);color:var(--ink);border-radius:32px;padding:6px;box-shadow:0 0 0 6px var(--paper);transition:border-radius .5s var(--spring)}
 .type form{display:flex;align-items:center;gap:0;margin:0}
 :where(.type) :where(form>input){flex:1;min-width:0;height:54px;min-height:54px;border:0;border-radius:0;background:none;box-shadow:none;outline:0;padding:0 8px 0 18px;font:600 20px/1.2 Gabarito,system-ui,sans-serif;color:inherit;caret-color:var(--tone);-webkit-appearance:none;appearance:none}
 :where(.type) input::-webkit-search-cancel-button{display:none}

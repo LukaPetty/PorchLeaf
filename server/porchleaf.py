@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parent.parent
 HTML, JS, CSS, SVG, FONT, TEXT = 'text/html; charset=utf-8', 'text/javascript; charset=utf-8', 'text/css; charset=utf-8', 'image/svg+xml', 'font/woff2', 'text/plain; charset=utf-8'
 # Only these files are ever sent. A new page file must be added here.
-FILES = {'/': ('index.html', HTML), '/index.html': ('index.html', HTML), '/icon.svg': ('icon.svg', SVG), '/fonts/gabarito.woff2': ('fonts/gabarito.woff2', FONT), '/fonts/OFL.txt': ('fonts/OFL.txt', TEXT)}
+FILES = {'/': ('index.html', HTML), '/index.html': ('index.html', HTML), '/icon.svg': ('icon.svg', SVG), '/icon-phone.png': ('icon-phone.png', 'image/png'), '/fonts/gabarito.woff2': ('fonts/gabarito.woff2', FONT), '/fonts/OFL.txt': ('fonts/OFL.txt', TEXT)}
 FILES.update({'/' + name: (name, CSS) for name in ('style/base.css', 'style/controls.css', 'style/pages.css')})
 FILES.update({'/' + name: (name, JS) for name in ('config.js', 'sample-data.js', *('app/' + part + '.js' for part in (
     'main', 'controls', 'demo-chat', 'drawings', 'home-server', 'looks', 'parts', 'read', 'store', 'pages/chat', 'pages/door', 'pages/home', 'pages/lists', 'pages/people', 'pages/reminders', 'pages/security', 'pages/settings')))})
@@ -35,7 +35,7 @@ class Refused(Exception):
     """An answer that says no, in words the page can show."""
     def __init__(self, status, code, words, **more):
         super().__init__(code); self.status, self.code, self.words, self.more = status, code, words, more
-def bad(words='The page sent something this server does not understand. Reload the page.'): return Refused(400, 'bad', words)
+def bad(words='The page sent something this server does not understand. Reload the page.', code='bad'): return Refused(400, code, words)
 SIGNED_OUT = 'You are signed out. Sign in again.'
 CHANGED = 'Someone else changed that just now. Here is the latest.'
 
@@ -66,16 +66,16 @@ def shape(body, *names, maybe=()):
 def person_name(value):
     if not isinstance(value, str): raise bad()
     units(value); value = re.sub(r'\s+', ' ', unicodedata.normalize('NFKC', value[:200])).strip(SPACE)
-    if not value or len(value) > 40 or not value.isprintable(): raise bad('Use a name of 1 to 40 letters.')
+    if not value or len(value) > 40 or not value.isprintable(): raise bad('Use a name of 1 to 40 letters.', 'name')
     return value
 def name_key(value): return unicodedata.normalize('NFKC', value.casefold())
 def new_password(value, name=''):
     if not isinstance(value, str): raise bad()
     units(value); value = unicodedata.normalize('NFC', value); plain = re.sub(r'[\W_]', '', value).casefold()
-    if len(value) < PASSWORD_MIN: raise bad('Use at least %d characters. A few unrelated words work well.' % PASSWORD_MIN)
-    if len(value) > PASSWORD_MAX: raise bad('Use at most %d characters.' % PASSWORD_MAX)
+    if len(value) < PASSWORD_MIN: raise bad('Use at least %d characters. A few unrelated words work well.' % PASSWORD_MIN, 'password')
+    if len(value) > PASSWORD_MAX: raise bad('Use at most %d characters.' % PASSWORD_MAX, 'password')
     without = plain.replace(re.sub(r'[\W_]', '', name).casefold(), '') if name else plain
-    if len(set(value)) < 5 or without.strip('0123456789') in ('', 'password', 'passwordpassword', 'porchleaf', 'qwertyuiop', 'letmein', 'letmeinletmein', 'iloveyou') or value.casefold() in 'abcdefghijklmnopqrstuvwxyz': raise bad('That password is too easy to guess. A few unrelated words work well.')
+    if len(set(value)) < 5 or without.strip('0123456789') in ('', 'password', 'passwordpassword', 'porchleaf', 'qwertyuiop', 'letmein', 'letmeinletmein', 'iloveyou') or value.casefold() in 'abcdefghijklmnopqrstuvwxyz': raise bad('That password is too easy to guess. A few unrelated words work well.', 'password')
     return value
 def typed_password(value):
     if not isinstance(value, str) or len(value) > 1000: raise bad()
