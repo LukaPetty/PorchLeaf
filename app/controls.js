@@ -10,6 +10,7 @@ const PATHS = {
   plus: 'M12 5v14M5 12h14', check: 'M5 13l4 4L19 7', x: 'M6 6l12 12M18 6L6 18', go: 'M5 12h14M13 6l6 6-6 6', up: 'M12 19V5M6 11l6-6 6 6',
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM16 16l5 5', fwd: 'M9 5l7 7-7 7', back: 'M15 5l-7 7 7 7',
   trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', bell: 'M6 16V10a6 6 0 0 1 12 0v6l2 2H4ZM10 21h4',
+  person: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM4 20a8 6 0 0 1 16 0',
   later: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16ZM12 8v4l3 2', undo: 'M9 7L4 12l5 5M4 12h11a5 5 0 0 1 0 10h-2',
   home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4Z', chat: 'M4 5h16v11H10l-5 4v-4H4Z', security: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6Z',
   lists: 'M3 6l2 2 3-4M3 13l2 2 3-4M12 6h9M12 13h9M12 20h9M4 20h2', settings: 'M4 7h8M18 7h2M4 17h2M12 17h8M15 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM9 14a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z'
@@ -136,6 +137,7 @@ function swipe(li, face, sides) {
 }
 
 /* ---------- A slab of rows. Rows that stay keep their element, so an open row, the keyboard and focus survive a refresh.
+   A page sets li._keep while something typed in the open part is not saved yet. That part is then left alone.
    view(item) => {id, title, sub, qty, done, tick, right, left, stamp, cls}; more(box, item, li) fills the opened part. ---------- */
 export function slab(ul, items, view, act) {
   const was = new Map([...ul.children].map(li => [li.dataset.id, li])), tops = new Map([...was].map(([id, li]) => [id, li.offsetTop]));
@@ -170,7 +172,7 @@ function makeRow(ul, id, act) {
 export function open(li, on, act = li._act) {
   li._act = act;
   for (const other of li.parentNode.querySelectorAll('li.open')) if (other !== li) open(other, false);
-  if (on) { li._more.replaceChildren(); act.more(li._more, li._item, li); li._stamp = li._view.stamp; }
+  if (on && !li._keep) { li._more.replaceChildren(); act.more(li._more, li._item, li); li._stamp = li._view.stamp; }
   li.classList.toggle('open', on); li._title.setAttribute('aria-expanded', String(on));
 }
 function drawRow(li, act) {
@@ -178,7 +180,7 @@ function drawRow(li, act) {
   li.classList.toggle('dn', !!v.done);
   li._title.replaceChildren(v.title, v.sub ? h('small', {}, v.sub) : '');
   li._qty.textContent = v.qty || ''; li._tick.hidden = !v.tick; if (v.tick) li._tick.setAttribute('aria-label', v.tick);
-  if (li.classList.contains('open') && li._stamp !== v.stamp && !li._more.contains(document.activeElement)) { li._more.replaceChildren(); act.more(li._more, li._item, li); li._stamp = v.stamp; }
+  if (li.classList.contains('open') && li._stamp !== v.stamp && !li._keep && !li._more.contains(document.activeElement)) { li._more.replaceChildren(); act.more(li._more, li._item, li); li._stamp = v.stamp; }
 }
 export async function leave(li) {   // the gap closes before the list is redrawn
   if (!li?.isConnected) return;

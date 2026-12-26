@@ -1,7 +1,6 @@
-/* Starts the page and moves between tabs. */
-import config from '../config.js';
-import sample from '../sample-data.js';
-import {h, icon, group, calm} from './controls.js';
+/* Starts the page and moves between tabs. With the home server, it first asks who is there. */
+import server from './has-server.js';
+import {h, icon, group, calm, toast} from './controls.js';
 import {createStore, browserSource, browserStorage} from './store.js';
 import {createLooks} from './looks.js';
 import home from './pages/home.js';
@@ -10,11 +9,39 @@ import reminders from './pages/reminders.js';
 import security from './pages/security.js';
 import settings from './pages/settings.js';
 import chat from './pages/chat.js';
+import people from './pages/people.js';
+import door from './pages/door.js';
+import {homeSource, household} from './home-server.js';
 
-const PAGES = {home, chat, security, lists, reminders, style: settings};   // the words after # in the address
+const main = document.querySelector('#page'), bar = document.querySelector('#bar'), storage = browserStorage();
+
+/* ---------- The door: only with the home server. An invite sits behind the # in the address, which browsers never send,
+   and it is taken out of the address right away. ---------- */
+const INVITE = '#join=', invite = server && location.hash.startsWith(INVITE) ? location.hash.slice(INVITE.length) : '';
+if (invite) history.replaceState(null, '', location.pathname);
+const invited = () => server && location.hash.startsWith(INVITE);
+addEventListener('hashchange', () => { if (invited()) location.reload(); });   // an invite opened in this tab
+let out = false;   // signed out while the page was open
+function showDoor(kind, note = '') { bar.hidden = true; document.title = 'PorchLeaf'; door(main, {kind, invite, household, note, enter: () => location.reload()}); }
+async function whoIsThere() {
+  createLooks(storage, {});
+  for (;;) try {
+    const {setup, person} = await household.me(); if (person) return person;
+    showDoor(setup ? 'setup' : invite ? 'join' : 'signin'); return new Promise(() => {});   // signing in loads the page again
+  } catch (error) { await new Promise(again => main.replaceChildren(h('p', {class: 'lead', role: 'alert'}, error.message), h('button', {class: 'b', onclick: again}, 'Try again'))); }
+}
+const person = server ? await whoIsThere() : null;
+
+/* These two files can hold your names, so the home server only gives them to people who are signed in. */
+let config, sample;
+try { [config, sample] = (await Promise.all([import('../config.js'), import('../sample-data.js')])).map(file => file.default); }
+catch (error) { cannotStart(error); throw error; }
+if (person) config = {...config, yourName: person.name};
+function cannotStart(error) { console.error(error); main.replaceChildren(h('p', {class: 'lead', role: 'alert'}, 'The dashboard could not start. Check config.js and sample-data.js for a missing comma or bracket.')); }
+
+const PAGES = {home, chat, security, lists, reminders, style: settings, people};   // the words after # in the address
 const TABS = {home: ['Home', 'home'], chat: ['Chat', 'chat'], security: ['Security', 'security'], lists: ['Lists', 'lists'], settings: ['Settings', 'style']};
-const main = document.querySelector('#page'), bar = document.querySelector('#bar');
-const storage = browserStorage(), looks = createLooks(storage, config);
+const looks = createLooks(storage, config);
 const list = (value, allowed, fallback) => Array.isArray(value) ? value.filter((v, i) => allowed.includes(v) && value.indexOf(v) === i) : fallback;
 const tabs = [...new Set(['home', ...list(config.tabs, Object.keys(TABS), Object.keys(TABS))])];
 const tiles = list(config.tiles, ['calendar', 'weather', 'lists', 'reminders', 'security'], []);
@@ -25,12 +52,13 @@ const cameras = (config.cameras || []).filter(c => c && typeof c.id === 'string'
 let chatAddress = '';
 try { const url = new URL(config.chatAddress); if (/^https?:$/.test(url.protocol)) chatAddress = url.href; } catch { /* none set */ }
 
-const has = page => page === 'home' || page === 'reminders' ? page === 'home' || tabs.includes('lists') || tiles.includes('reminders')
+const has = page => page === 'people' ? !!person : page === 'home' || page === 'reminders' ? page === 'home' || tabs.includes('lists') || tiles.includes('reminders')
   : page === 'lists' ? names.length > 0 && tabs.includes('lists') : page === 'security' ? cameras.length > 0 && tabs.includes('security') : page === 'chat' ? tabs.includes('chat') && !chatAddress : page === 'style' && tabs.includes('settings');
 const wanted = () => { const page = location.hash.slice(1); return Object.hasOwn(PAGES, page) && has(page) ? page : 'home'; };
 
 const app = {config, storage, looks, tiles, chatAddress, has, handed: null,
-  names, cameras,
+  names, cameras, person, household,
+  async signOut() { try { await household.signOut(); location.reload(); } catch (error) { toast(error.message); } },
   /* Opens a page, and can hand it something: a question for Chat, an event for Security. */
   go(page, handed = null) { app.handed = handed; if (wanted() === page) show(); else location.hash = page; }
 };
@@ -43,8 +71,9 @@ function drawBar() {
   }));
   group(bar);
 }
-function markBar() { for (const a of bar.querySelectorAll('a')) { const on = a.dataset.tab === (now === 'reminders' ? 'lists' : now === 'style' ? 'settings' : now); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); } }
+function markBar() { for (const a of bar.querySelectorAll('a')) { const on = a.dataset.tab === (now === 'reminders' ? 'lists' : now === 'style' || now === 'people' ? 'settings' : now); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); } }
 function draw(first) {
+  if (out) return;
   leave?.(); now = wanted();
   for (const open of document.querySelectorAll('dialog[open]')) open.close();
   document.body.dataset.page = now; main.replaceChildren();
@@ -67,12 +96,32 @@ function show() {
   run.finished.catch(() => {}).then(() => { if (back?.isConnected) { back.style.viewTransitionName = ''; main.querySelector('.head').style.viewTransitionName = ''; } });
 }
 
+/* ---------- With the home server: what other people change shows up here within a few seconds. ---------- */
+const EVERY = 4000;
+function signedOut(words) {
+  if (out) return; out = true; const stop = leave; leave = null; stop?.();
+  for (const open of document.querySelectorAll('dialog[open]')) open.close();
+  away(''); showDoor('signin', words);
+}
+const strip = h('p', {id: 'away', role: 'status', hidden: true}); if (server) main.before(strip);
+function away(words) { strip.hidden = !words; if (strip.textContent !== words) strip.textContent = words; }
+function follow() {
+  let timer = 0, busy = false;
+  const look = async () => {
+    clearTimeout(timer); if (busy || out) return; busy = true;
+    if (!document.hidden) try { await app.store.refresh(); away(''); } catch (error) { if (!out) away(error.message + ' This is what it last said. Changes can’t be saved right now.'); }
+    busy = false; timer = setTimeout(look, EVERY);
+  };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) look(); }); addEventListener('online', look); timer = setTimeout(look, EVERY);
+}
+
 try {
-  app.store = await createStore({source: browserSource(sample, storage), lists: names, cameras});
+  const local = browserSource(sample, storage);
+  app.store = await createStore({source: server ? homeSource(local, signedOut) : local, lists: names, cameras});
   drawBar(); draw(true);
-  addEventListener('hashchange', show);
+  addEventListener('hashchange', () => { if (!invited()) show(); });
+  if (server) { follow(); if (invite) toast('You are signed in as ' + person.name + '. Sign out first to use an invite.'); }
   addEventListener('storage', e => { if (e.key && !e.key.startsWith('porchleaf:')) return; looks.reload(); app.store.reload(); });   // another tab changed something
 } catch (error) {
-  console.error(error);
-  main.replaceChildren(h('p', {class: 'lead', role: 'alert'}, 'The dashboard could not start. Check config.js and sample-data.js for a missing comma or bracket.'));
+  if (!out) cannotStart(error);
 }

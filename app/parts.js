@@ -35,6 +35,29 @@ export function sheet(title, ...body) {
   el.addEventListener('close', () => el.remove()); el.addEventListener('click', e => { if (e.target === el) el.close(); });
   document.body.append(el); el.showModal(); return el;
 }
+/* A named text field, and one for a password with a button to see it. */
+export function field(name, attrs = {}) { const input = h('input', {class: 'line', type: 'text', autocomplete: 'off', ...attrs}); return {input, el: h('label', {}, h('span', {}, name), input)}; }
+export function secretField(name, autocomplete) {
+  const {input, el} = field(name, {type: 'password', autocomplete, maxlength: '200', autocapitalize: 'none', spellcheck: 'false'});
+  const show = h('button', {class: 'b', 'aria-label': 'Show the ' + name.toLowerCase(), 'aria-pressed': 'false', onclick: () => { const on = input.type === 'password'; input.type = on ? 'text' : 'password'; show.textContent = on ? 'Hide' : 'Show'; show.setAttribute('aria-pressed', String(on)); }}, 'Show');
+  return {input, el: h('div', {class: 'secret'}, el, show)};
+}
+/* A button that asks once more before it does something. */
+export function sure(words, again, cls, work) {
+  let timer = 0; const button = h('button', {class: 'b ' + cls, onclick: () => { if (button.textContent === again) { clearTimeout(timer); work(); return; } button.textContent = again; timer = setTimeout(() => { button.textContent = words; }, 5000); }}, words);
+  return button;
+}
+/* Two people changed the same thing. Says what the other one did and lets this person choose; nothing typed is lost. */
+export function clash(status, {now, words, mine, theirs}) {
+  status.replaceChildren(h('span', {}, !now ? 'Someone else deleted this.' : 'Someone else changed this. It now says: ' + words(now) + '.'),
+    h('span', {class: 'pair'}, h('button', {class: 'bit h', onclick: mine}, now ? 'Keep mine' : 'Add mine again'), h('button', {class: 'bit', onclick: theirs}, now ? 'Use theirs' : 'Let it go')));
+}
+/* Is someone typing in this open row, or is something in it not saved yet? Then a refresh leaves the row where it is. */
+export const inUse = li => !!li._keep || li._more.contains(document.activeElement) && document.activeElement.matches('input');
+export function keepInUse(ul, rows) {
+  [...ul.children].forEach((li, i) => { if (inUse(li) && !rows.some(row => row.id === li._item.id)) rows.splice(Math.min(i, rows.length), 0, li._item); });
+  return rows;
+}
 export function empty(words) { return h('div', {class: 'empty'}, h('span', {class: 'badge'}, houseLeaf()), h('p', {}, words)); }
 /* A switch or tabs: one choice out of a few. choices: [[value, name, small print]] */
 export function choice(label, choices, value, pick, cls = 'tabs3') {

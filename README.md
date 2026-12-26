@@ -13,7 +13,8 @@ It's a starter. Everything it shows is made up, and you decide what to connect.
 > - **It's sample data.** The calendar, the weather, the alerts and the events are invented.
 > - **Security isn't a security system.** The cameras are drawings. It watches nothing and warns nobody.
 > - **There is no AI in it.** Chat is a demo with a few fixed answers, unless you link your own chat page.
-> - **There is no sign-in. Don't put this on the public internet.** Anyone who can open the page can use it.
+> - **Keep it off the public internet**, with or without the home server below. This is a personal project, and no outside expert has checked its security.
+> - **Without the home server there is no sign-in.** Anyone who can open the page can use it.
 > - Reminders show up on the page. They don't send anything to your phone.
 
 ![Home, Lists and Security on a phone, with sample data](pictures/phone.png)
@@ -42,6 +43,47 @@ Opening `index.html` directly doesn't work, because browsers block parts of page
 
 Your changes are saved in your browser only, so another device or browser starts fresh. The page loads nothing from other servers and sends nothing out.
 
+## Share lists with your household
+
+An optional small server adds a sign-in, and lists and reminders that everyone in one household shares. It's one Python file with nothing to install. I tested it on Linux with Python 3.9, 3.12 and 3.14.
+
+1. Run `python3 server/porchleaf.py` in the project folder.
+2. Open <http://127.0.0.1:8000> and enter the setup code from the terminal. You become the owner.
+3. Go to **Settings → People and devices → Invite someone**. Each link works once, for 24 hours.
+
+A change shows up on the other phones within about 5 seconds. If two people change the same thing, the second one is told and chooses which version to keep. Without a connection nothing is saved, and the page says so.
+
+Shared: lists and reminders. Everything else is still sample data, and looks and read alerts stay on each device.
+
+### Use it on your phones
+
+The server only listens on the computer it runs on, and phones need HTTPS. So you need a private VPN with an HTTPS proxy on that same computer, for example [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) or [Caddy](https://caddyserver.com) inside your VPN.
+
+1. Let the proxy pass your private HTTPS address on to `http://127.0.0.1:8000`, with the original `Host` header.
+2. Start the server with that address: `python3 server/porchleaf.py --address https://home.example.net`
+
+It then answers only to that address. Don't use a feature that opens it to the internet, such as Tailscale Funnel or port forwarding. Browsers share cookies between all ports of one address, so don't run anything you don't trust on the same name.
+
+I tested HTTPS with a small stand-in proxy, not with Tailscale or Caddy themselves.
+
+### Backups
+
+- **Make one:** `python3 server/porchleaf.py backup ~/porchleaf-backup.db`. It works while the server runs, and never replaces an older file.
+- **Put one back:** stop the server, copy the backup over the data file, and start it again. The terminal shows where the data file is. Everyone signs in again, and anyone you removed after the backup is back, so check People.
+
+A backup holds your lists, names and scrambled passwords. Keep it private.
+
+### Forgotten password
+
+- **The owner, or anyone:** on the server's computer, run `python3 server/porchleaf.py reset-password "Sam"`. That person is signed out everywhere.
+- **Someone else, without the terminal:** the owner removes them and sends a new invite. The shared lists stay.
+
+### What protects it
+
+Passwords need 12 characters and are stored with scrypt. Sign-in cookies can't be read by scripts, and only fingerprints of them are stored. Guessing gets slower and slower, for five minutes at most each time. Someone who keeps guessing can make a new device wait, but not one that has signed in before. Sign-ins end after 30 days without use, or after 180 days.
+
+It uses Python's built-in web server, which isn't made for the open internet. Everyone you invite can see and change every shared list.
+
 ## Make it yours
 
 | To change | Do this |
@@ -52,6 +94,7 @@ Your changes are saved in your browser only, so another device or browser starts
 | The made-up data | Edit `sample-data.js`, then use **Start over** in Settings |
 | The logo | Edit `houseLeaf` in `app/drawings.js`, and `icon.svg` |
 | Where data comes from | See below |
+| What the home server may send | Add new page files to `FILES` in `server/porchleaf.py` |
 
 ### Connect real data
 
@@ -60,7 +103,7 @@ Every page gets its data from `app/store.js`. It asks a "source" for things with
 Two things to know first:
 
 - `index.html` only lets the page talk to its own files. You need to add your server to the `Content-Security-Policy` line there.
-- Real data needs a sign-in, which this project doesn't have.
+- Real data needs a sign-in. The home server has one, and `app/home-server.js` shows how a source for shared data looks.
 
 ## What's planned
 
@@ -68,17 +111,18 @@ These are plans, not promises:
 
 - Extra blocks you can switch on, such as ad blocking and service checks
 - A camera page for real cameras that works with [TwoKnock](https://github.com/LukaPetty/TwoKnock)
-- An example of a real data source
 - A Game Mode button, to share one graphics card between games and a local AI
 
 ## Tests
 
 - `node --test tests/*.test.js` checks how typed text is read and how data is kept. It needs Node 22 or newer.
 - `python3 tests/browser.py` uses every page in a real browser. It needs Playwright for Python.
+- `python3 tests/server_test.py` checks the home server, also as a stranger and with broken requests.
+- `python3 tests/home_browser.py` lets two invented people use the home server at once. It needs Playwright and `openssl`.
 
-I ran them with the Chromium and WebKit engines (the ones behind Chrome and Safari) at phone, small phone and computer sizes, in light and dark.
+I ran the browser tests with the Chromium and WebKit engines (the ones behind Chrome and Safari) at phone, small phone and computer sizes, in light and dark.
 
-Not tested yet: a real iPhone or Android phone, Firefox, starting it on Windows or a Mac, and screen readers.
+Not tested yet: a real iPhone or Android phone, Firefox, starting it or the home server on Windows or a Mac, real VPNs and proxies, weeks of daily use, and screen readers.
 
 ## License
 

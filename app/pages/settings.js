@@ -4,7 +4,7 @@ import {houseLeaf} from '../drawings.js';
 import {THEMES, COLORS, inkOn} from '../looks.js';
 import {forget} from '../store.js';
 
-export default function (main, {store, storage, looks, config}) {
+export default function (main, {store, storage, looks, config, person, signOut}) {
   const top = head('Settings'); let part = 'bar';
   const change = (fields, words) => {
     const before = {...looks.get()};
@@ -29,16 +29,17 @@ export default function (main, {store, storage, looks, config}) {
   /* ---------- Start over ---------- */
   function startOver() {
     const go = (all, words) => { forget(storage, all); store.reload().then(() => { looks.reload(); draw(); toast(words); }); ask.close(); };
-    const ask = sheet('Start over?', h('p', {class: 'lead'}, 'Your lists, reminders and alerts in this browser are replaced by the sample data. This can’t be undone.'), h('div', {class: 'row'}, h('button', {class: 'b danger', onclick: () => go(false, 'Sample data is back')}, 'Replace my data'), h('button', {class: 'b danger', onclick: () => go(true, 'Everything is back to the start')}, 'Data and looks')));
+    const ask = sheet('Start over?', h('p', {class: 'lead'}, person ? 'Alerts you have read and the sample mode start fresh on this device. Shared lists and reminders stay as they are.' : 'Your lists, reminders and alerts in this browser are replaced by the sample data. This can’t be undone.'), h('div', {class: 'row'}, h('button', {class: 'b danger', onclick: () => go(false, person ? 'Alerts and mode start fresh' : 'Sample data is back')}, person ? 'Alerts and mode' : 'Replace my data'), h('button', {class: 'b danger', onclick: () => go(true, 'Everything is back to the start')}, person ? 'Those and my looks' : 'Data and looks')));
   }
   const over = words => h('h2', {class: 'over'}, words);
-  main.append(top.el, over('Colors'), h('section', {class: 'colors'}, h('div', {class: 'show', 'aria-hidden': 'true'}, houseLeaf(), name), parts, dots, h('div', {class: 'row'}, note, reset)),
+  const account = person ? [over('People'), h('section', {class: 'card'}, h('p', {}, 'You are signed in as ' + person.name + '.'), h('div', {class: 'row start'}, h('a', {class: 'b', href: '#people'}, icon('person'), 'People and devices'), h('button', {class: 'b', onclick: signOut}, 'Sign out')))] : [];
+  main.append(top.el, ...account, over('Colors'), h('section', {class: 'colors'}, h('div', {class: 'show', 'aria-hidden': 'true'}, houseLeaf(), name), parts, dots, h('div', {class: 'row'}, note, reset)),
     over('Look'), mode, h('h3', {}, 'Dark themes'), dark, h('h3', {}, 'Light themes'), light, over('Corners'), corners,
     over('Names'), h('section', {class: 'card names'}, fields.map(f => f.el)),
-    over('Your data'), h('section', {class: 'card'}, h('p', {}, storage.keeps ? 'Lists, reminders and looks are saved in this browser only. Clearing the browser’s data removes them.' : 'This browser doesn’t allow saving, so your changes last until you close the page.'), h('button', {class: 'b', onclick: startOver}, 'Start over')));
+    over('Your data'), h('section', {class: 'card'}, h('p', {}, person ? 'Lists and reminders are on your home server and shared with everyone who can sign in. ' + (storage.keeps ? 'Looks, names, alerts you have read and the sample mode stay on this device.' : 'This browser doesn’t allow saving, so your looks last until you close the page.') : storage.keeps ? 'Lists, reminders and looks are saved in this browser only. Clearing the browser’s data removes them.' : 'This browser doesn’t allow saving, so your changes last until you close the page.'), h('button', {class: 'b', onclick: startOver}, 'Start over')));
   group(parts); group(mode); group(corners);
   function draw() {
-    const now = looks.get(); top.say(storage.keeps ? 'Saved in this browser' : 'Not saved'); name.textContent = looks.assistant();
+    const now = looks.get(); top.say(storage.keeps ? 'Saved ' + (person ? 'on this device' : 'in this browser') : 'Not saved'); name.textContent = looks.assistant();
     parts.show(part); mode.show(now.mode); corners.show(now.corners); let known = '';
     for (const dot of dots.querySelectorAll('button')) { const on = now[part] ? dot.dataset.hex === now[part] : part === 'bar' && dot.dataset.hex === '#ffc4d9'; dot.setAttribute('aria-pressed', String(on)); if (on) known = dot.title; }
     anyBox.classList.toggle('on', !!now[part] && !known); any.value = now[part] || '#ffc4d9';

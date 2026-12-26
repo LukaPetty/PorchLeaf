@@ -10,7 +10,7 @@ export default function (main, app) {
   /* ---------- Head: the logo, a greeting and the bell ---------- */
   const hello = h('h1', {tabindex: '-1'}), badge = h('span', {class: 'bell-count'}), logo = houseLeaf(); logo.classList.add('grow');
   const bell = round('bell', 'Alerts', openAlerts, 'bell'); bell.append(badge);
-  main.append(h('header', {class: 'head home-head'}, h('span', {class: 'logo'}, logo), h('div', {class: 'head-text'}, hello, h('p', {class: 'fact'}, 'Showing sample data')), bell));
+  main.append(h('header', {class: 'head home-head'}, h('span', {class: 'logo'}, logo), h('div', {class: 'head-text'}, hello, h('p', {class: 'fact'}, store.shared ? 'Lists are shared, the rest is sample data' : 'Showing sample data')), bell));
   redraw.push(() => {
     const hour = today().getHours(), you = looks.you(), unread = store.alerts().filter(a => a.unread).length;
     hello.textContent = (hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening') + (you ? ', ' + you : '');
@@ -115,14 +115,14 @@ export default function (main, app) {
         for (const item of all) if (held.length < 3 && !held.some(r => r.id === item.id && r.list === item.list)) held.push(item);
         if (held.length && held.every(r => r.done) && all.length) held = all.slice(0, 3);
         const focus = document.activeElement?.closest?.('.tick')?.dataset.key;
-        rows.replaceChildren(...held.map(item => h('button', {class: 'tick', 'data-key': item.list + item.id, 'aria-pressed': String(item.done), onclick: () => saving(() => store.lists.finish(item.list, item.id, !item.done))}, h('i', {}), h('span', {}, item.title))));
+        rows.replaceChildren(...held.map(item => h('button', {class: 'tick', 'data-key': item.list + item.id, 'aria-pressed': String(item.done), onclick: () => saving(() => store.lists.finish(item.list, item.id, !item.done, item.stamp))}, h('i', {}), h('span', {}, item.title))));
         if (focus) [...rows.children].find(b => b.dataset.key === focus)?.focus();
       });
       return el;
     },
     reminders() {
       const due = h('h2', {class: 'title'}), title = h('strong'), small = h('small'); let next = null;
-      const button = h('button', {class: 'b', onclick: () => saving(() => store.reminders.finish(next.id), next.title + ' done')}, 'Done');
+      const button = h('button', {class: 'b', onclick: () => { const {id, title, stamp} = next; return saving(() => store.reminders.finish(id, stamp), title + ' done'); }}, 'Done');
       const el = h('section', {class: 'tile', 'data-page': 'reminders', 'data-kind': 'reminders'}, hit('reminders', 'Open reminders'), due, h('div', {class: 'says'}, title, small), button);
       redraw.push(() => {
         next = store.reminders.waiting()[0]; button.hidden = !next; if (!next) { due.textContent = 'None set'; title.textContent = small.textContent = ''; return; }

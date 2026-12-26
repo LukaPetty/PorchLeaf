@@ -3,6 +3,7 @@
 import functools, http.server, re, sys, threading
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from looking import FLOWS, SMALL, NAMELESS, WEAK
 
 ROOT = Path(__file__).resolve().parent.parent
 ENGINE = sys.argv[1] if len(sys.argv) > 1 else 'chromium'
@@ -34,17 +35,6 @@ def open_page(browser, size='phone', page='home', **more):
     go(p, page); return ctx, p
 def go(p, page):
     p.goto(URL + '#' + page); p.wait_for_selector('main h1'); p.evaluate('document.fonts.ready'); p.wait_for_timeout(120)
-FLOWS = """() => { const w = document.documentElement.clientWidth, out = [];
-  if (document.documentElement.scrollWidth > w) out.push('page is wider than the screen');
-  for (const e of document.querySelectorAll('main *, nav *, dialog *')) { if (!e.checkVisibility() || e.closest('svg,.cams,.tabs,.days,.rs,.blob')) continue; const r = e.getBoundingClientRect(); if (r.width && (r.right > w + 1 || r.left < -1)) out.push(e.tagName + '.' + e.className + ' leaves the screen'); }
-  for (const e of document.querySelectorAll('button, a, h1, h2, strong')) { if (e.checkVisibility() && !e.closest('.tabs,.blob,.says,.few') && e.scrollWidth > e.clientWidth + 2 && getComputedStyle(e).display !== 'inline' && getComputedStyle(e).overflow !== 'visible') out.push('cut off: ' + e.textContent.slice(0, 30)); }
-  return out.slice(0, 5); }"""
-SMALL = """() => [...document.querySelectorAll('button, a, input')].filter(e => e.checkVisibility()).filter(e => { const r = e.getBoundingClientRect(); return r.width < 39.5 || r.height < 39.5 }).map(e => (e.getAttribute('aria-label') || e.textContent || e.type) + ' ' + Math.round(e.getBoundingClientRect().width) + 'x' + Math.round(e.getBoundingClientRect().height)).slice(0, 6)"""
-NAMELESS = """() => [...document.querySelectorAll('button, a, input')].filter(e => e.checkVisibility() && !(e.getAttribute('aria-label') || e.textContent.trim() || e.labels?.[0]?.textContent.trim())).map(e => e.outerHTML.slice(0, 90))"""
-WEAK = """() => { const c = document.createElement('canvas').getContext('2d', {willReadFrequently: true}); const px = v => { c.clearRect(0,0,1,1); c.fillStyle = '#000'; c.fillStyle = v; c.fillRect(0,0,1,1); return [...c.getImageData(0,0,1,1).data]; };
-  const L = ([r,g,b]) => { const f = x => (x/=255) <= .03928 ? x/12.92 : ((x+.055)/1.055)**2.4; return .2126*f(r)+.7152*f(g)+.0722*f(b); }; const out = [];
-  const back = e => { for (; e; e = e.parentElement) { if (e.matches?.('.seg > [aria-pressed=true], .nav > [aria-current=page]')) { const b = e.parentElement.querySelector('.blob'); return px(getComputedStyle(b).backgroundColor); } const v = px(getComputedStyle(e).backgroundColor); if (v[3] > 250) return v; } return px(getComputedStyle(document.documentElement).backgroundColor); };
-  for (const e of document.querySelectorAll('main *, nav *, dialog *')) { if (![...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) || !e.checkVisibility() || e.closest('svg,:disabled')) continue; const a = L(px(getComputedStyle(e).color)), b = L(back(e)), k = (Math.max(a,b)+.05)/(Math.min(a,b)+.05); if (k < 4.5) out.push(e.textContent.slice(0,25) + ' ' + k.toFixed(2)); } return out.slice(0, 5); }"""
 def sound(p, name, small=True):
     for what, js in [('fits', FLOWS), ('named', NAMELESS), ('readable', WEAK)] + ([('big enough to tap', SMALL)] if small else []):
         found = p.evaluate(js); check(f'{name}: {what}', not found, found)

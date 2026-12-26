@@ -7,8 +7,8 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#000000">
   <meta name="referrer" content="no-referrer">
-  <!-- The page may only load its own files, and may not talk to any other server. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <!-- The page may only load its own files and talk to the server it came from, never to another one. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style/base.css">
   <link rel="stylesheet" href="style/controls.css">

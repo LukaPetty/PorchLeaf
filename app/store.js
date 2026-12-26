@@ -5,7 +5,12 @@
      save(part, value)   keeps it; an error means "not saved"
    Parts: lists, reminders, readAlerts, mode (all changed by the pages), and calendar, weather, events (only read).
    browserSource below reads the sample file and saves in this browser. To use real data, write another source with
-   the same two functions and pass it to createStore in main.js. */
+   the same two functions and pass it to createStore in main.js.
+
+   When several people change the same lists, saving whole parts would erase what someone else just did. A source for that
+   has two more functions, and then lists and reminders go through them instead (home-server.js is the one included):
+     change(what)        sends one change to a row and gives {result, state}; an error means "not saved"
+     latest()            gives {lists, reminders} when something is new, or null */
 import {today, midnight, dayOf} from './read.js';
 
 const PREFIX = 'porchleaf:';
@@ -61,20 +66,23 @@ export const MODES = {
 
 export async function createStore({source, lists: names, cameras}) {
   const listIds = names.map(list => list.id), cameraIds = cameras.map(camera => camera.id);
-  const state = {}, watchers = new Set();
+  const state = {}, watchers = new Set(), shared = typeof source.change === 'function';
   let line = Promise.resolve();   // changes run one at a time, in the order they were made
 
   async function reload() {
     const parts = ['lists', 'reminders', 'readAlerts', 'mode', 'calendar', 'weather', 'events'];
     const got = Object.fromEntries(await Promise.all(parts.map(async part => [part, await source.load(part)])));
-    state.lists = Object.fromEntries(listIds.map(id => [id, rowsOf(got.lists?.[id], cleanItem)]));
-    state.reminders = rowsOf(got.reminders, cleanReminder);
+    if (!shared) takeRows(got); else { const now = await source.latest(); if (now) takeRows(now); }
     state.readAlerts = (Array.isArray(got.readAlerts) ? got.readAlerts : []).filter(id => typeof id === 'string');
     state.mode = Object.hasOwn(MODES, got.mode) ? got.mode : 'home';
     state.calendar = (Array.isArray(got.calendar) ? got.calendar : []).filter(e => text(e?.title, 200));
     state.weather = got.weather && Array.isArray(got.weather.hours) && got.weather.hours.length ? got.weather : null;
     state.events = unique((Array.isArray(got.events) ? got.events : []).map(e => e && cameraIds.includes(e.camera) && MODES.away.kinds.includes(e.kind) && typeof e.id === 'string'
       ? {id: e.id, camera: e.camera, kind: e.kind, min: minutes(e.time), says: text(e.says, 300)} : null)).sort((a, b) => a.min - b.min);
+  }
+  function takeRows(got) {
+    state.lists = Object.fromEntries(listIds.map(id => [id, rowsOf(got.lists?.[id], cleanItem)]));
+    state.reminders = rowsOf(got.reminders, cleanReminder);
   }
   const tell = () => { for (const watcher of [...watchers]) watcher(); };
 
@@ -103,11 +111,50 @@ export async function createStore({source, lists: names, cameras}) {
       if (at < 0) rows.unshift(back); else rows[at] = back;
     });
   }
+
+  /* ---------- Shared rows: every change is sent on its own, and shown only after the server has saved it. ---------- */
+  function send(what) {
+    const job = line.then(async () => {
+      try { const asked = typeof what === 'function' ? what() : what; if (!asked) return null; const {result, state: now} = await source.change(asked); if (now) { takeRows(now); tell(); } return result; }
+      catch (error) { if (error.state) { takeRows(error.state); tell(); } throw error; }
+    });
+    line = job.catch(() => {});
+    return job;
+  }
+  const undoing = work => async () => { try { await work(); } catch (error) { throw ['changed', 'gone'].includes(error.code) ? new Error('Someone changed that since, so it can’t be undone.') : error; } };
+  const place = (part, list) => part === 'lists' ? {part, list} : {part};
+  const rowOf = (part, list, id) => (part === 'lists' ? state.lists[list] : state.reminders).find(row => row.id === id);
+  const plain = row => { const {id, stamp, ...fields} = row; return fields; };
+  async function addShared(part, list, rows) {
+    const {added, already} = await send({do: 'add', ...place(part, list), rows});
+    return {added, already, undo: undoing(() => send({do: 'remove', ...place(part, list), rows: added.map(row => ({id: row.id, version: row.stamp}))}))};
+  }
+  /* "seen" is the stamp of the row the person was looking at. When the row has moved on since, the change is refused. */
+  async function editShared(part, list, id, edit, seen) {
+    let before, next;
+    const result = await send(() => {
+      const row = rowOf(part, list, id), no = (words, code) => Object.assign(new Error(words), {code});
+      if (!row) throw no('That was already removed.', 'gone');
+      if (seen !== undefined && row.stamp !== seen) throw no('Someone else changed that just now. Here is the latest.', 'changed');
+      before = copy(row); next = edit(copy(row));
+      if (next === null) return {do: 'remove', ...place(part, list), rows: [{id, version: row.stamp}]};
+      const fields = Object.fromEntries(Object.entries(plain(next)).filter(([key, value]) => value !== before[key]));
+      return Object.keys(fields).length ? {do: 'edit', ...place(part, list), id, version: row.stamp, fields} : null;
+    });
+    if (next === null) return undoing(() => send({do: 'add', ...place(part, list), rows: [plain(before)]}));
+    const fields = Object.fromEntries(Object.keys(plain(next)).filter(key => next[key] !== before[key]).map(key => [key, before[key]]));
+    return undoing(async () => { if (Object.keys(fields).length) await send({do: 'edit', ...place(part, list), id, version: result.row.stamp, fields}); });
+  }
+  const editItem = (list, id, edit, seen) => { const rowsIn = inList(list); return shared ? editShared('lists', list, id, edit, seen) : editRow('lists', rowsIn, id, edit); };
+  const editReminder = (id, edit, seen) => shared ? editShared('reminders', '', id, edit, seen) : editRow('reminders', all, id, edit);
   const inList = list => { if (!listIds.includes(list)) throw new Error('No such list.'); return draft => draft[list]; };
   const all = draft => draft;
 
   await reload();
   return {
+    shared,
+    /* Asks a shared source for anything new. */
+    async refresh() { const now = await source.latest(); if (now) { takeRows(now); tell(); } },
     reload: async () => { await reload(); tell(); },
     watch(fn) { watchers.add(fn); return () => watchers.delete(fn); },
 
@@ -117,6 +164,7 @@ export async function createStore({source, lists: names, cameras}) {
       /* Adds several at once. Things already waiting on the list are left alone and named in "already". */
       async add(list, wanted) {
         const added = [], already = [], rowsIn = inList(list);
+        if (shared) return addShared('lists', list, wanted.map(raw => cleanItem(raw)).filter(Boolean).map(({title, quantity, notes}) => ({title, quantity, notes})));
         await change('lists', draft => {
           for (const raw of wanted) {
             const item = cleanItem({title: raw.title, quantity: raw.quantity, notes: raw.notes}); if (!item) continue;
@@ -128,10 +176,11 @@ export async function createStore({source, lists: names, cameras}) {
         });
         return {added, already, undo: () => change('lists', draft => { const ids = added.map(item => item.id); draft[list] = draft[list].filter(row => !ids.includes(row.id)); })};
       },
-      edit: (list, id, fields) => editRow('lists', inList(list), id, row => { const next = cleanItem({...row, ...fields}); if (!next) throw new Error('Give it a name to save it.'); return next; }),
-      finish: (list, id, done = true) => editRow('lists', inList(list), id, row => ({...row, done})),
-      trash: (list, id, deleted = true) => editRow('lists', inList(list), id, row => ({...row, deleted})),
-      async emptyTrash(list) { inList(list); await change('lists', draft => { draft[list] = draft[list].filter(row => !row.deleted); }); }
+      get: (list, id) => state.lists[list].find(item => item.id === id),
+      edit: (list, id, fields, seen) => editItem(list, id, row => { const next = cleanItem({...row, ...fields}); if (!next) throw new Error('Give it a name to save it.'); return next; }, seen),
+      finish: (list, id, done = true, seen) => editItem(list, id, row => ({...row, done}), seen),
+      trash: (list, id, deleted = true, seen) => editItem(list, id, row => ({...row, deleted}), seen),
+      async emptyTrash(list) { inList(list); if (shared) { await send({do: 'empty', ...place('lists', list)}); return; } await change('lists', draft => { draft[list] = draft[list].filter(row => !row.deleted); }); }
     },
 
     reminders: {
@@ -139,20 +188,22 @@ export async function createStore({source, lists: names, cameras}) {
       done: () => state.reminders.filter(r => r.done).sort((a, b) => b.at - a.at),
       async add(fields) {
         const reminder = cleanReminder(fields); if (!reminder || !Number(fields.at)) throw new Error('A reminder needs words and a time.');
+        if (shared) { const {title, at, repeat} = reminder, {added, undo} = await addShared('reminders', '', [{title, at, repeat}]); return {reminder: added[0], undo}; }
         await change('reminders', draft => { if (draft.length >= MAX_ITEMS) throw new Error('There are too many reminders. Remove some first.'); draft.push(reminder); });
         return {reminder, undo: () => change('reminders', draft => ({replace: draft.filter(r => r.id !== reminder.id)}))};
       },
-      edit: (id, fields) => editRow('reminders', all, id, row => { const next = cleanReminder({...row, ...fields}); if (!next) throw new Error('A reminder needs words and a time.'); return next; }),
+      get: id => state.reminders.find(r => r.id === id),
+      edit: (id, fields, seen) => editReminder(id, row => { const next = cleanReminder({...row, ...fields}); if (!next) throw new Error('A reminder needs words and a time.'); return next; }, seen),
       /* Done once is done. A repeating one moves on to its next time after now, at the same time of day. */
-      finish: id => editRow('reminders', all, id, row => {
+      finish: (id, seen) => editReminder(id, row => {
         if (!row.repeat) return {...row, done: true};
         const step = row.repeat === 'weekly' ? 7 : 1, next = new Date(row.at);
         const behind = Math.floor(-dayOf(next) / step); if (behind > 1) next.setDate(next.getDate() + (behind - 1) * step);
         do next.setDate(next.getDate() + step); while (next <= today());
         return {...row, at: next.getTime()};
-      }),
-      reopen: id => editRow('reminders', all, id, row => ({...row, done: false})),
-      remove: id => editRow('reminders', all, id, () => null)
+      }, seen),
+      reopen: (id, seen) => editReminder(id, row => ({...row, done: false}), seen),
+      remove: (id, seen) => editReminder(id, () => null, seen)
     },
 
     /* Calendar events with real dates, the ones already over left out. */

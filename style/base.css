@@ -19,8 +19,8 @@ html:not([data-theme]) body{animation:late 0s 1.5s both}@keyframes late{from{vis
 [hidden]{display:none!important}
 body{margin:0;background:var(--paper);color:var(--ink);font:500 17px/1.35 Gabarito,system-ui,sans-serif;overflow-wrap:anywhere;--tone:color-mix(in oklab,var(--tint) var(--tint-by),var(--block));--on-tone:#17130a;--on-inv:#fff}
 /* Home and Chat wear the bar color; every other page has its own */
-body:is([data-page=home],[data-page=chat]){--tone:var(--bar,var(--pink));--on-tone:var(--bar-ink,#17130a);--on-inv:var(--bar-inv,#fff);--edge:var(--bar-line,transparent)}
-body[data-page=lists]{--block:#ffd23f}body[data-page=reminders]{--block:#a992ff}body[data-page=security]{--block:#78c8ff}
+body:is([data-page=home],[data-page=chat],[data-page=door]){--tone:var(--bar,var(--pink));--on-tone:var(--bar-ink,#17130a);--on-inv:var(--bar-inv,#fff);--edge:var(--bar-line,transparent)}
+body[data-page=lists]{--block:#ffd23f}body[data-page=reminders]{--block:#a992ff}body[data-page=security]{--block:#78c8ff}body[data-page=people]{--block:#88de90}
 body[data-page=style]{--tone:var(--ink);--on-tone:var(--paper);--on-inv:var(--ink)}
 :where(button,input,select){font:inherit;color:inherit;touch-action:manipulation}
 :where(h1,h2,h3,p,ul){margin:0;padding:0}
