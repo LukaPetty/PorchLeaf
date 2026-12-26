@@ -41,7 +41,7 @@ Opening `index.html` directly doesn't work, because browsers block parts of page
 - **Security:** drawn scenes, a day you can slide through, and three modes that decide which sample events count as alerts.
 - **Settings:** nine themes, colors for the bar and the logo, rounded or sharp corners, and names.
 
-Your changes are saved in your browser only, so another device or browser starts fresh. The page loads nothing from other servers and sends nothing out.
+Without the home server below, your changes are saved in your browser only, so another device or browser starts fresh. The page loads nothing from other servers and sends nothing out. With the home server, it talks only to that server.
 
 ## Share lists with your household
 
@@ -64,7 +64,7 @@ The server only listens on the computer it runs on, and phones need HTTPS. So yo
 
 It then answers only to that address. Don't use a feature that opens it to the internet, such as Tailscale Funnel or port forwarding. Browsers share cookies between all ports of one address, so don't run anything you don't trust on the same name.
 
-I tested HTTPS with a small stand-in proxy, not with Tailscale or Caddy themselves.
+I tried this once with Tailscale Serve and one iPhone, in Safari and as a Home Screen app. I haven't tried Caddy.
 
 ### Backups
 
@@ -122,7 +122,9 @@ These are plans, not promises:
 
 I ran the browser tests with the Chromium and WebKit engines (the ones behind Chrome and Safari) at phone, small phone and computer sizes, in light and dark.
 
-Not tested yet: a real iPhone or Android phone, Firefox, starting it or the home server on Windows or a Mac, real VPNs and proxies, weeks of daily use, and screen readers.
+I also tried it with the home server on one real iPhone, for one short test.
+
+Not tested yet: Android phones, Firefox, starting it or the home server on Windows or a Mac, Caddy, weeks of daily use, and screen readers.
 
 ## License
 
