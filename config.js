@@ -9,7 +9,7 @@ export default {
     {id: 'shopping', name: 'Shopping'},
     {id: 'errands', name: 'Errands'}
   ],
-  cameras: [                      // drawn pictures, not real cameras. scene: gate, garden or workshop
+  cameras: [                      // drawn pictures, shown until you connect real cameras (see the README). scene: gate, garden or workshop
     {id: 'one', name: 'Garden gate', scene: 'gate'},
     {id: 'two', name: 'Vegetable patch', scene: 'garden'},
     {id: 'three', name: 'Workshop', scene: 'workshop'}

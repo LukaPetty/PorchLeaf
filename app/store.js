@@ -64,7 +64,8 @@ export const MODES = {
   night: {name: 'Night', note: 'People, animals', kinds: ['person', 'animal']}
 };
 
-export async function createStore({source, lists: names, cameras}) {
+/* "live" is app/cameras.js when real cameras are connected. Their events then take the place of the sample ones. */
+export async function createStore({source, lists: names, cameras, live = null}) {
   const listIds = names.map(list => list.id), cameraIds = cameras.map(camera => camera.id);
   const state = {}, watchers = new Set(), shared = typeof source.change === 'function';
   let line = Promise.resolve();   // changes run one at a time, in the order they were made
@@ -84,6 +85,8 @@ export async function createStore({source, lists: names, cameras}) {
     state.lists = Object.fromEntries(listIds.map(id => [id, rowsOf(got.lists?.[id], cleanItem)]));
     state.reminders = rowsOf(got.reminders, cleanReminder);
   }
+  const events = () => live ? live.get().events : state.events, cameraNames = () => Object.fromEntries((live ? live.get().cameras : cameras).map(c => [c.id, c.name]));
+  const rings = event => live ? event.kind !== 'animal' : MODES[state.mode].kinds.includes(event.kind);   // what the bell shows
   const tell = () => { for (const watcher of [...watchers]) watcher(); };
 
   /* Work on a copy, save it, and only then show it. If saving fails, nothing changes and the page hears why. */
@@ -214,28 +217,27 @@ export async function createStore({source, lists: names, cameras}) {
     weather: () => state.weather,
 
     security: {
-      cameras, events: () => state.events, mode: () => state.mode,
-      alerts: event => MODES[state.mode].kinds.includes(event.kind),
+      cameras, events, mode: () => state.mode, alerts: rings,
       setMode: async mode => { if (!Object.hasOwn(MODES, mode)) throw new Error('No such mode.'); const before = state.mode; await change('mode', () => ({replace: mode})); return () => change('mode', () => ({replace: before})); }
     },
 
-    /* What the bell shows: reminders that are due or come up within a day, and sample events the mode lets through. */
+    /* What the bell shows: reminders that are due or come up within a day, and events: the sample ones the mode lets through, or real people and packages. */
     alerts() {
-      const t = today().getTime(), names = Object.fromEntries(cameras.map(c => [c.id, c.name]));
+      const t = today().getTime(), names = cameraNames();
       const due = state.reminders.filter(r => !r.done && r.at < t + 86400000).sort((a, b) => a.at - b.at).map(r => ({id: 'r:' + r.id + ':' + r.at, kind: 'reminder', title: r.title, at: r.at}));
-      const seen = state.events.filter(e => MODES[state.mode].kinds.includes(e.kind)).reverse().map(e => ({id: 'e:' + e.id, kind: 'event', title: e.says, min: e.min, camera: names[e.camera], event: e.id}));
+      const seen = events().filter(rings).reverse().map(e => ({id: 'e:' + e.id, kind: 'event', title: e.says, min: e.min, camera: names[e.camera], event: e.id}));
       return [...due, ...seen].map(alert => ({...alert, unread: !state.readAlerts.includes(alert.id)}));
     },
     readAlerts(ids) { return change('readAlerts', draft => ({replace: [...new Set([...draft, ...ids])].slice(-1000)})); },
 
     find(words) {
       const term = words.trim().toLowerCase(); if (term.length < 2) return [];
-      const has = (...parts) => parts.some(part => part && part.toLowerCase().includes(term)), camera = Object.fromEntries(cameras.map(c => [c.id, c.name]));
+      const has = (...parts) => parts.some(part => part && part.toLowerCase().includes(term)), camera = cameraNames();
       return [
         ...names.flatMap(list => state.lists[list.id].filter(i => !i.deleted && has(i.title, i.notes)).map(i => ({kind: 'list', list: list.id, title: i.title, where: list.name + (i.done ? ', done' : '')}))),
         ...state.reminders.filter(r => !r.done && has(r.title)).map(r => ({kind: 'reminder', title: r.title, at: r.at})),
         ...this.calendar().filter(e => has(e.title)).map(e => ({kind: 'calendar', title: e.title, at: e.at})),
-        ...state.events.filter(e => has(e.says, e.kind, camera[e.camera])).map(e => ({kind: 'event', title: e.says, where: camera[e.camera], event: e.id}))
+        ...events().filter(e => has(e.says, e.kind, camera[e.camera])).map(e => ({kind: 'event', title: e.says, where: camera[e.camera], event: e.id}))
       ].slice(0, 40);
     }
   };

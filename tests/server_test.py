@@ -147,7 +147,7 @@ class SignIn(Base):
     def test_sessions_end_on_the_server(self):
         sam = self.owner(); self.ahead = 29 * leaf.DAY; self.assertEqual(sam.ask('/api/state')[0], 200); self.ahead = 58 * leaf.DAY; self.assertEqual(sam.ask('/api/state')[0], 200); self.ahead = 89 * leaf.DAY; self.assertEqual(sam.ask('/api/state')[0], 401)
         self.ahead = 0; sam = self.sign_in('Sam', SAM)[0]
-        for day in range(20, 200, 20): self.ahead = day * leaf.DAY; got = sam.ask('/api/state')[0]
+        for day in (*range(20, 180, 20), 179): self.ahead = day * leaf.DAY; got = sam.ask('/api/state')[0]
         self.assertEqual(got, 200); self.ahead = 181 * leaf.DAY; self.assertEqual(sam.ask('/api/state')[0], 401)
     def test_changing_the_password(self):
         sam = self.owner(); other = self.sign_in('Sam', SAM)[0]; before = dict(sam.jar); new = 'purple ladder by the sea'

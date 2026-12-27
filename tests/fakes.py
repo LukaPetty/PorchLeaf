@@ -1,5 +1,8 @@
-"""Stand-ins for Uptime Kuma, Pi-hole and llama-swap, for the tests. They answer like the real ones and can be told to misbehave."""
-import http.server, json, threading, time
+"""Stand-ins for Uptime Kuma, Pi-hole, llama-swap and Frigate, for the tests. They answer like the real ones and can be told to misbehave."""
+import http.server, json, re, threading, time
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+MEDIA = Path(__file__).resolve().parent / 'media'   # a drawn test pattern, no real place
 def stamp(ago): return time.strftime('%Y-%m-%d %H:%M:%S.000', time.gmtime(time.time() - ago))
 class Fake:
     """trick(handler) may answer instead; it returns True when it did."""
@@ -53,3 +56,35 @@ class Swap(Fake):
         models = [{'id': 'hidden-model', 'state': self.state, 'peerID': ''}] + ([{'id': 'far', 'state': 'ready', 'peerID': 'elsewhere'}] if self.peer else [])
         for kind, data in (('modelStatus', models), ('uiConfig', {}), *(() if self.old else (('pauseChanged', {'paused': self.paused, 'models': self.held}),))): h.wfile.write(b'event:message\ndata:' + json.dumps({'type': kind, 'data': json.dumps(data)}).encode() + b'\n\n')
         h.wfile.flush(); time.sleep(1.5 if self.old else 20)
+class Frigate(Fake):
+    """Three cameras, and "attic", which is never in PorchLeaf's settings. With a user it wants a sign-in, like Frigate's own port 8971."""
+    user, password, role, sees, turn, sloppy = 'porchleaf', 'lab-view-password', 'viewer', None, 0, False
+    def __init__(self, signed=False):
+        super().__init__(); self.signed, self.tokens, self.logins, self.fps = signed, set(), 0, {'front_gate': 5.0, 'veg_patch': 5.1, 'shed_cam': 4.9, 'attic': 5.0}
+        self.picture, self.video, self.events = (MEDIA / 'picture.jpg').read_bytes(), (MEDIA / 'clip.mp4').read_bytes(), []
+    def add(self, camera, label, ago=3600, lasts=20, says='', clip=True, still=True, **more):
+        """An event that began so many seconds ago. lasts=None: still going on."""
+        self.turn += 1; begun = time.time() - ago; event = {'id': '%.6f-ab%04d' % (begun, self.turn), 'camera': camera, 'label': label, 'sub_label': 'hidden name', 'zones': ['hidden_zone'], 'start_time': begun, 'end_time': None if lasts is None else begun + lasts, 'has_clip': clip, 'has_snapshot': still, 'data': {'description': says, 'score': .8}, **more}
+        self.events.append(event); return event['id']
+    def answer(self, h):
+        parts = urlsplit(h.path); path, query = parts.path, {k: v[0] for k, v in parse_qs(parts.query).items()}
+        if path == '/api/login' and h.command == 'POST':
+            self.logins += 1
+            if h.said != {'user': self.user, 'password': self.password}: return h.send(401, {'message': 'Login failed'})
+            token = 'aaa%d.bbb.ccc' % self.logins; self.tokens.add(token); return h.send(200, b'', 'text/plain', Set_Cookie='frigate_token=%s; HttpOnly; Max-Age=86400; Path=/' % token)
+        if self.signed and path != '/api/login' and (h.headers.get('Authorization') or '')[7:] not in self.tokens: return h.send(401, b'', 'text/plain', location='/login')
+        sees = self.sees or list(self.fps); no = lambda status=404: h.send(status, {'success': False, 'message': 'hidden words'})
+        if path == '/api/version': return h.send(200, b'0.18.4-e078001', 'text/plain')
+        if path == '/api/profile': return h.send(200, {'username': self.user, 'role': self.role, 'allowed_cameras': sees})
+        if path == '/api/stats': return h.send(200, {'cameras': {name: {'camera_fps': fps, 'ffmpeg_pid': 7} for name, fps in self.fps.items() if name in sees}, 'service': {'version': 'hidden'}})
+        if path == '/api/events':
+            found = [e for e in self.events if e['camera'] in query['cameras'].split(',') and e['camera'] in sees and e['label'] in query['labels'].split(',') and (self.sloppy or e['start_time'] > float(query['after']))]
+            return h.send(200, sorted(found, key=lambda e: -e['start_time'])[:int(query['limit'])])
+        latest = re.fullmatch('/api/([a-z_]+)/latest.jpg', path)
+        if latest: return no() if latest[1] not in self.fps else no(403) if latest[1] not in sees else h.send(200, self.picture, 'image/jpeg', X_Hidden='yes', **({} if self.fps[latest[1]] else {'X_Frigate_Offline': 'true'}))
+        one = re.fullmatch('/api/events/([^/]+)/(thumbnail.jpg|snapshot.jpg|clip.mp4)', path); event = one and next((e for e in self.events if e['id'] == one[1]), None)
+        if not event: return no()
+        if event['camera'] not in sees: return no(403)
+        if one[2] != 'clip.mp4': return h.send(200, self.picture, 'image/jpeg')
+        if not event['has_clip']: return no()
+        h.send_response(200); h.send_header('Content-Type', 'video/mp4'); h.end_headers(); h.wfile.write(self.video)   # like Frigate: no size and no pieces

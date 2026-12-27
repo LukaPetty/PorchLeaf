@@ -11,8 +11,9 @@ import settings from './pages/settings.js';
 import chat from './pages/chat.js';
 import people from './pages/people.js';
 import door from './pages/door.js';
-import {homeSource, household, programs} from './home-server.js';
+import {homeSource, household, programs, frigate} from './home-server.js';
 import {createServices, sampleServices} from './services.js';
+import {createCameras} from './cameras.js';
 
 const main = document.querySelector('#page'), bar = document.querySelector('#bar'), storage = browserStorage();
 
@@ -27,7 +28,7 @@ function showDoor(kind, note = '') { bar.hidden = true; document.title = 'PorchL
 async function whoIsThere() {
   createLooks(storage, {});
   for (;;) try {
-    const {setup, person} = await household.me(); if (person) return person;
+    const {setup, person, cameras} = await household.me(); if (person) return {...person, cameras: cameras === true};
     showDoor(setup ? 'setup' : invite ? 'join' : 'signin'); return new Promise(() => {});   // signing in loads the page again
   } catch (error) { await new Promise(again => main.replaceChildren(h('p', {class: 'lead', role: 'alert'}, error.message), h('button', {class: 'b', onclick: again}, 'Try again'))); }
 }
@@ -47,19 +48,20 @@ const list = (value, allowed, fallback) => Array.isArray(value) ? value.filter((
 const tabs = [...new Set(['home', ...list(config.tabs, Object.keys(TABS), Object.keys(TABS))])];
 const tiles = list(config.tiles, ['calendar', 'weather', 'lists', 'reminders', 'security', 'checks', 'adblock', 'gamemode'], []);
 const names = (config.lists || []).filter(l => l && /^[\w-]{1,40}$/.test(l.id) && l.name);
-const cameras = (config.cameras || []).filter(c => c && typeof c.id === 'string' && c.name);
+const cameras = (config.cameras || []).filter(c => c && typeof c.id === 'string' && c.name);   // drawings
+const cams = person?.cameras ? createCameras(frigate) : null;                                     // real ones, if the home server has them
 
 /* Your own chat page, if you set one. Only ordinary web addresses count. */
 let chatAddress = '';
 try { const url = new URL(config.chatAddress); if (/^https?:$/.test(url.protocol)) chatAddress = url.href; } catch { /* none set */ }
 
 const has = page => page === 'people' ? !!person : page === 'home' || page === 'reminders' ? page === 'home' || tabs.includes('lists') || tiles.includes('reminders')
-  : page === 'lists' ? names.length > 0 && tabs.includes('lists') : page === 'security' ? cameras.length > 0 && tabs.includes('security') : page === 'chat' ? tabs.includes('chat') && !chatAddress : page === 'style' && tabs.includes('settings');
+  : page === 'lists' ? names.length > 0 && tabs.includes('lists') : page === 'security' ? (cams || cameras.length > 0) && tabs.includes('security') : page === 'chat' ? tabs.includes('chat') && !chatAddress : page === 'style' && tabs.includes('settings');
 const wanted = () => { const page = location.hash.slice(1); return Object.hasOwn(PAGES, page) && has(page) ? page : 'home'; };
 
 const services = server ? createServices(programs) : sampleServices(sample.checks);   // asked only while Home shows one of the extra blocks
 const app = {config, services, storage, looks, tiles, chatAddress, has, handed: null,
-  names, cameras, person, household,
+  names, cameras, cams, person, household,
   async signOut() { try { await household.signOut(); location.reload(); } catch (error) { toast(error.message); } },
   /* Opens a page, and can hand it something: a question for Chat, an event for Security. */
   go(page, handed = null) { app.handed = handed; if (wanted() === page) show(); else location.hash = page; }
@@ -119,7 +121,7 @@ function follow() {
 
 try {
   const local = browserSource(sample, storage);
-  app.store = await createStore({source: server ? homeSource(local, signedOut) : local, lists: names, cameras});
+  app.store = await createStore({source: server ? homeSource(local, signedOut) : local, lists: names, cameras, live: cams});
   drawBar(); draw(true);
   addEventListener('hashchange', () => { if (!invited()) show(); });
   if (server) { follow(); if (invite) toast('You are signed in as ' + person.name + '. Sign out first to use an invite.'); }

@@ -65,6 +65,11 @@ button:disabled{cursor:default;opacity:.45}.b.danger{background:#c23a24;color:#f
 .tabs+.events{margin-top:8px}.event{display:grid;grid-template-columns:84px minmax(0,1fr) auto;gap:14px;align-items:center;width:100%;padding:10px 18px 10px 10px;border:0;background:none;text-align:left;cursor:pointer}.event:focus-visible{outline-offset:-5px}
 .event strong{display:block;font-weight:600;line-height:1.25}.event small{color:var(--quiet);font-size:15px}.event em{font-style:normal;font-size:14px;font-weight:700;color:var(--quiet)}.thumb{display:block;height:58px;border-radius:18px;overflow:hidden}.thumb .scene{width:100%;height:100%}
 .full:not(.b){aspect-ratio:8/5;border-radius:24px;overflow:hidden}.full .scene{width:100%;height:100%}
+/* real cameras */
+.live{display:block;position:relative;overflow:hidden;background:#17130a;color:#fff;width:100%;height:100%}.cam .live{position:absolute;inset:0}.live img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.live .dark{position:absolute;inset:0;display:grid;place-items:center;padding:0 16px;text-align:center;font-weight:700}.live.on .dark{visibility:hidden}.live .tag:empty{display:none}
+.live.full{height:auto}.live.full,.clip.full{aspect-ratio:16/9}.live.full img,.clip :is(img,video){object-fit:contain}.clip{background:#17130a}.clip :is(img,video){display:block;width:100%;height:100%}.thumb{background:var(--soft2)}.thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.tile .live.picture{position:absolute}.tile .live .tag{right:14px;left:auto}.state .ask{align-self:center;color:var(--quiet);font-weight:600}.card .row.start .b{margin-top:10px}.state .ask{margin-top:10px}
+.each{display:grid;gap:8px}.camera-card strong{display:block;font-weight:700}.camera-card small{display:block;color:var(--quiet);font-size:15px}@media(min-width:760px){.each{grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}}
 /* chat */
 .chat-head{padding-left:16px}
 .said{margin:16px 0 14px auto;width:fit-content;max-width:86%;background:var(--soft2);border-radius:26px 26px 9px 26px;padding:12px 20px;font-weight:600}.reply{margin:0 4px 12px;font-size:18px}

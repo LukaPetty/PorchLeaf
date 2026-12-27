@@ -44,6 +44,15 @@ export function homeSource(local, signedOut) {
 /* The programs behind the extra blocks. A change can take a while, so it gets more time. */
 export const programs = {ask: () => ask('services'), change: (kind, what) => ask(kind, what, 15000)};
 
+/* The cameras behind the Security page. The pictures and clips are ordinary addresses on the home server, which checks the sign-in each time.
+   "t" is new for every picture, so a browser never shows an older one again. */
+let turn = Date.now();
+const with_ = (path, values) => '/api/cameras/' + path + '?' + new URLSearchParams(values);
+export const frigate = {
+  ask: () => ask('cameras'), change: what => ask('cameras/change', what),
+  picture: (camera, size) => with_('picture', {camera, size, t: ++turn}), still: (id, size) => with_('event', {id, size}), clip: id => with_('clip', {id})
+};
+
 export const household = {
   me: () => ask('me'), people: () => ask('people'),
   setup: (code, name, password) => ask('setup', {code, name, password}), join: (invite, name, password) => ask('join', {invite, name, password}),

@@ -1,6 +1,6 @@
 """Checks the part that talks to Uptime Kuma, Pi-hole and llama-swap, with stand-ins that also misbehave.
    python3 tests/services_test.py"""
-import concurrent.futures, contextlib, io, json, os, socket, sys, threading, time, unittest
+import concurrent.futures, contextlib, io, json, os, socket, sys, threading, time, types, unittest
 from unittest import mock
 from server_test import Base, Phone, ROOT, leaf
 import services as programs
@@ -63,6 +63,10 @@ class KumaTest(Blocks):
     def test_a_status_that_makes_no_sense(self):
         for status in (7, '1', 1.5, []): self.kuma.checks = [('A', status, 5)]; self.why('checks', 'odd answer')
         self.kuma.checks = [('A', 1, -900)]; self.why('checks', 'odd answer')
+    def test_a_computer_that_just_started(self):
+        """Its clock for waiting begins near zero then, which must not look like a fresh reading."""
+        one = programs.Checks('Uptime Kuma', ('http', '127.0.0.1', 1), 'home'); asked = threading.Event()
+        with mock.patch.object(programs, 'time', types.SimpleNamespace(monotonic=lambda: 3.0, time=time.time)), mock.patch.object(programs.Checks, 'FRESH', 30), mock.patch.object(one, 'refresh', asked.set): self.assertEqual(one.look(), {'state': 'waiting'}); self.assertTrue(asked.wait(3))
     def test_a_reading_gets_old(self):
         still = mock.patch.object(programs.Checks, 'FRESH', 1000); still.start(); self.addCleanup(still.stop); self.see('checks'); one = self.house.programs['checks']
         with one.lock: one.read_at -= 40

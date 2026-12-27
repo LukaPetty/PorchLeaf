@@ -1,6 +1,7 @@
-"""Three small, optional links from the home server to programs you already run: Uptime Kuma, Pi-hole and llama-swap.
+"""Small, optional links from the home server to programs you already run: Uptime Kuma, Pi-hole and llama-swap here, and
+Frigate in cameras.py.
 
-Only this file talks to them. The page gets a few checked words and numbers, never an address, a password or what a
+Only these two files talk to them. The page gets a few checked words and numbers, never an address, a password or what a
 program really answered. Everything they send is treated as text from a stranger. Nothing here runs a command."""
 import collections, configparser, contextlib, datetime, http.client, json, math, os, re, socket, ssl, threading, time
 from pathlib import Path
@@ -11,7 +12,8 @@ ONE_ASK, ONE_JOB, MOST = 4, 7, 2097152          # seconds for one request, secon
 FORGET = 90                                     # a reading older than this many seconds is not shown as the state of things
 WORDS = {
     'no-answer': '%s doesn’t answer.', 'slow': '%s takes too long to answer.', 'moved': '%s sends visitors to another address. Put the exact address in the settings file.', 'certificate': 'The certificate of %s can’t be trusted.',
-    'secret': '%s didn’t accept the password or key in the settings file.', 'busy': '%s allows no more sign-ins right now. This tries again by itself.', 'missing': '%s doesn’t have what this block needs. Check the settings file and its version.', 'odd': '%s sent an odd answer.'}
+    'secret': '%s didn’t accept the password or key in the settings file.', 'busy': '%s allows no more sign-ins right now. This tries again by itself.', 'missing': '%s doesn’t have what this block needs. Check the settings file and its version.', 'odd': '%s sent an odd answer.',
+    'dark': '%s has no picture from this camera right now.', 'big': 'This clip is too big to show here. Open it in %s.', 'full': 'Other clips are being fetched from %s right now. Try again in a moment.'}
 
 class Trouble(Exception):
     """Something is wrong with the settings file. Its words never repeat an address or a secret."""
@@ -46,16 +48,16 @@ def read_settings(path, project):
     except (configparser.Error, UnicodeDecodeError) as error: raise Trouble('%s can’t be understood%s. See the example in the README.' % (path, ' near line %d' % error.lineno if getattr(error, 'lineno', None) else '')) from None
     found = {}
     for kind in said.sections():
-        if kind not in KINDS: raise Trouble('The settings file has a part this server doesn’t know. The parts are [checks], [adblock] and [gamemode].')
+        if kind not in KINDS: raise Trouble('The settings file has a part this server doesn’t know. The parts are %s.' % ', '.join('[%s]' % one for one in KINDS))
         name, allowed = KINDS[kind]; values = dict(said[kind])
-        if not set(values) <= allowed: raise Trouble('[%s] has a line this server doesn’t know. It takes: %s.' % (kind, ', '.join(sorted(allowed))))
+        if not {line for line in values if not (kind == 'cameras' and line.startswith('camera '))} <= allowed: raise Trouble('[%s] has a line this server doesn’t know. It takes: %s.' % (kind, ', '.join(sorted(allowed))))
         where = address(values.get('address', ''))
         if not where: raise Trouble('[%s] needs an address like http://127.0.0.1:8080, with nothing after it.' % kind)
         if kind == 'checks' and not re.fullmatch(r'[a-z0-9]+(-[a-z0-9]+)*', values.get('page', '')): raise Trouble('[checks] needs page = the last part of your status page’s address, in small letters.')
-        secret = values.get('password' if kind == 'adblock' else 'key', '')
+        secret = values.get('key' if kind == 'gamemode' else 'password', '')
         if kind == 'adblock' and not secret: raise Trouble('[adblock] needs password = an app password made in Pi-hole.')
         if len(secret) > 500 or not all(' ' < letter <= '~' for letter in secret): raise Trouble('The password or key in [%s] has a space or a letter that can’t be used.' % kind)
-        found[kind] = MAKE[kind](name, where, values.get('page') or secret)
+        found[kind] = MAKE[kind](name, where, values if kind == 'cameras' else values.get('page') or secret)
     return found
 
 # ---------- Asking one program ----------
@@ -80,17 +82,17 @@ class Service:
     def __init__(self, name, where, secret):
         self.name, self.where, self.secret = name, where, secret
         self.job, self.lock, self.closed = threading.Lock(), threading.Lock(), False
-        self.reading, self.read_at, self.why, self.failed_at, self.began = None, 0, '', 0, 0
+        self.reading, self.read_at, self.why, self.failed_at, self.began = None, -math.inf, '', -math.inf, 0   # never
         self.say = lambda words: None
     @contextlib.contextmanager
-    def open(self, method, path, until, body=None, headers=None):
+    def open(self, method, path, until, body=None, headers=None, lasts=None):
         """One request to exactly the address in the settings file. It follows no redirect, uses no proxy and ends at "until"."""
-        scheme, host, port = self.where; left = min(ONE_ASK, until - time.monotonic())
+        scheme, host, port = self.where; left = min(lasts or ONE_ASK, until - time.monotonic())
         if left <= 0: raise Failed('slow')
-        line = http.client.HTTPSConnection(host, port, timeout=left, context=ssl.create_default_context()) if scheme == 'https' else http.client.HTTPConnection(host, port, timeout=left)
+        line = http.client.HTTPSConnection(host, port, timeout=left, context=self.trust()) if scheme == 'https' else http.client.HTTPConnection(host, port, timeout=left)
         end = time.monotonic() + left; cut = None
         try:
-            line.connect(); wire = line.sock
+            line.connect(); wire = line.sock; self.met(wire)
             def stop():
                 with contextlib.suppress(Exception): wire.shutdown(socket.SHUT_RDWR)   # also ends an answer that arrives one letter at a time
             cut = threading.Timer(max(0, end - time.monotonic()), stop); cut.daemon = True; cut.start()
@@ -106,11 +108,16 @@ class Service:
         finally:
             if cut: cut.cancel()
             line.close()
+    def trust(self): return ssl.create_default_context()
+    def met(self, wire): pass   # a place to look at who answered, before anything is sent
+    @staticmethod
+    def all(answer, most):
+        """A whole answer. One that is too long, or that ends before its own length, counts as odd."""
+        raw = answer.read(most + 1)
+        if len(raw) > most or answer.length: raise Failed('odd')
+        return raw
     def ask(self, method, path, until, body=None, headers=None):
-        with self.open(method, path, until, body, headers) as answer:
-            raw = answer.read(MOST + 1); status = answer.status
-            if len(raw) > MOST: raise Failed('odd')
-        return status, raw
+        with self.open(method, path, until, body, headers) as answer: return answer.status, self.all(answer, MOST)
     def get(self, path, until, headers=None):
         status, raw = self.ask('GET', path, until, headers=headers)
         if status in (401, 403): raise Failed('secret')
@@ -121,7 +128,7 @@ class Service:
     def look(self):
         """The last reading, right away. An old one starts a new reading in the background."""
         with self.lock:
-            now = time.monotonic(); newest = max(self.read_at, self.failed_at); start = not self.closed and not self.began and (not newest or now - newest >= self.FRESH or self.over(now))
+            now = time.monotonic(); newest = max(self.read_at, self.failed_at); start = not self.closed and not self.began and (now - newest >= self.FRESH or self.over(now))
             if start: self.began = now
         if start:
             try: threading.Thread(target=self.refresh, daemon=True).start()
@@ -166,6 +173,7 @@ class Service:
             if self.why: raise Failed(self.why)
             return self.shown()
         finally: self.job.release()
+    def help(self, say): pass
     def close(self): self.closed = True
 
 # ---------- Uptime Kuma: a published status page, read without a password ----------
@@ -296,9 +304,10 @@ def check(found, say):
     fine = True
     for kind, one in found.items():
         scheme, host, _ = one.where
-        if one.secret and kind != 'checks' and scheme == 'http' and not (host == 'localhost' or host.startswith('127.') or host == '::1'): say('[%s] Note: over plain http, others on that network could read your password or key.' % kind)
+        if (one.secret if kind != 'cameras' else one.user) and kind != 'checks' and scheme == 'http' and not (host == 'localhost' or host.startswith('127.') or host == '::1'): say('[%s] Note: over plain http, others on that network could read your password or key.' % kind)
         one.renew(time.monotonic() + ONE_JOB); now = one.shown()
-        if now['state'] == 'unknown': fine = False; say('[%s] Not working. %s' % (kind, now['why']))
+        if now['state'] == 'unknown': fine = False; say('[%s] Not working. %s' % (kind, now['why'])); one.help(say)
+        elif kind == 'cameras': fine = one.check(now, say) and fine
         elif kind == 'checks': say('[checks] Works. %d on the page, %d up, %d down, %d other.' % (len(now['checks']), *(sum(c['is'] == state for c in now['checks']) for state in ('up', 'down')), sum(c['is'] not in ('up', 'down') for c in now['checks'])))
         elif kind == 'adblock': say('[adblock] Works. Blocking is %s.' % {'on': 'on', 'off': 'turned off without a timer', 'paused': 'paused', 'brief': 'on until a timer ends'}[now['state']])
         else: say('[gamemode] Works. The models are %s, %d loaded.' % ('allowed' if now['state'] == 'ai' else 'paused', now['loaded']))

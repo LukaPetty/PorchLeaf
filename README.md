@@ -11,7 +11,7 @@ It's a starter. Everything it shows is made up, and you decide what to connect.
 > **Please read this first**
 >
 > - **It's sample data.** The calendar, the weather, the alerts and the events are invented.
-> - **Security isn't a security system.** The cameras are drawings. It watches nothing and warns nobody.
+> - **Security isn't a security system.** The cameras are drawings, until you [connect Frigate](#real-cameras). Even then it only shows what Frigate saw, and it can miss things.
 > - **There is no AI in it.** Chat is a demo with a few fixed answers, unless you link your own chat page.
 > - **Keep it off the public internet**, with or without the home server below. This is a personal project, and no outside expert has checked its security.
 > - **Without the home server there is no sign-in.** Anyone who can open the page can use it.
@@ -53,7 +53,7 @@ An optional small server adds a sign-in, and lists and reminders that everyone i
 
 A change shows up on the other phones within about 5 seconds. If two people change the same thing, the second one is told and chooses which version to keep. Without a connection nothing is saved, and the page says so.
 
-Shared: lists and reminders. Everything else is still sample data, except the [extra blocks](#extra-blocks) you connect. Looks and read alerts stay on each device.
+Shared: lists and reminders. Everything else is still sample data, except the [extra blocks](#extra-blocks) and [cameras](#real-cameras) you connect. Looks and read alerts stay on each device.
 
 ### Use it on your phones
 
@@ -71,7 +71,7 @@ I tried this once with Tailscale Serve and one iPhone, in Safari and as a Home S
 - **Make one:** `python3 server/porchleaf.py backup ~/porchleaf-backup.db`. It works while the server runs, and never replaces an older file.
 - **Put one back:** stop the server, copy the backup over the data file, and start it again. The terminal shows where the data file is. Everyone signs in again, and anyone you removed after the backup is back, so check People.
 
-A backup holds your lists, names and scrambled passwords. Keep it private. The settings file for the extra blocks isn't in it.
+A backup holds your lists, names, scrambled passwords, and which cameras are muted or private. Keep it private. After you put one back, check the private cameras: they are as they were on the day of the backup. The settings file `services.ini` isn't in it.
 
 ### Forgotten password
 
@@ -132,6 +132,71 @@ If a program runs on another computer, use an https address with a certificate t
 - **Game Mode:** pausing cuts off an answer the AI is writing. It only controls the models llama-swap runs on that computer. Other programs keep the memory they use on the card, and it doesn't start or stop games. An ordinary llama-swap key can do everything llama-swap allows, so keep it private too.
 - If a program doesn't answer, its block says "Unknown", never that all is well.
 
+## Real cameras
+
+The Security page can show the cameras of [Frigate](https://frigate.video), a program that records cameras and notices people, animals and packages. It is off until you set it up, and it needs the home server.
+
+You get pictures that renew every few seconds, today's events with their clips, and buttons for the owner to pause phone alerts, mute a camera or make it private. There is no live video, and nothing here can delete a recording or move a camera.
+
+**Use Frigate 0.18 or newer.** Older versions could show camera passwords to view-only accounts (CVE-2026-75608).
+
+### Connect Frigate
+
+1. In Frigate's settings, make a role that sees only the cameras you want here. Use Frigate's own camera names:
+
+   ```yaml
+   auth:
+     roles:
+       home_view:
+         - front_gate
+         - side_yard
+   ```
+
+2. In Frigate, under **Settings → Users**, make an account with that role and a long password that you use nowhere else.
+3. Add this to `services.ini`, the same private file as for the [extra blocks](#connect-them). Each camera line has a short id, Frigate's name and the name to show:
+
+   ```ini
+   [cameras]
+   address = https://127.0.0.1:8971
+   user = porchleaf
+   password = paste-the-password-here
+   camera one = front_gate, Garden gate
+   camera two = side_yard, Side yard
+   ```
+
+4. Run `python3 server/porchleaf.py check`. Frigate makes its own certificate, so the first time it says that it can't be trusted and shows its fingerprint. If you are sure that this is your Frigate, add the `fingerprint = ...` line it gives you and run it again.
+5. Restart the server.
+
+In Docker, Frigate makes a new certificate when its container is made again, for example after an update. Then the page shows no pictures until you check the new fingerprint and put it in. Giving Frigate your own certificate avoids that. The camera page shows the time at home: the time zone of the server's computer, also on a phone that is somewhere else. To use another one, add a line like `timezone = Europe/Paris`.
+
+Frigate's port 5000 works too, without a user, a password or a fingerprint. But anyone who can reach that port can change everything in Frigate, so use it only if it's open to this computer alone.
+
+### Connect TwoKnock
+
+[TwoKnock](https://github.com/LukaPetty/TwoKnock) sends the phone alerts. It can ask PorchLeaf what is paused, muted or private.
+
+1. Add `feed = 8190` to the `[cameras]` part and restart the server. Any free port from 1024 up will do.
+2. Give TwoKnock the address the terminal shows: `ALERT_CONTROL_URL=http://127.0.0.1:8190/alerts`
+
+TwoKnock asks without a password, so every program on that computer can read this list. It holds the time a pause ends and the Frigate names of the muted and private cameras. It can't be read from other computers, and nothing can be changed there. For the same reason, TwoKnock has to run on the same computer. In a Docker container with its own network it can't reach the list.
+
+A change takes up to about 10 seconds to reach TwoKnock. If PorchLeaf is off, TwoKnock goes by the last settings it read. When a pause or mute ends, TwoKnock still sends an alert for a visit that ended less than 5 minutes ago. A visit while a camera was private is never sent.
+
+### What "private" does
+
+- **It hides the camera from everyone in PorchLeaf**, the owner too: the picture, the events and the clips. A clip that is playing stops within about a second, except for the part the phone already has. Phones that have the page open catch up within about 5 seconds.
+- What happened while a camera was private stays hidden here, also after you show the camera again.
+- With TwoKnock connected, that camera sends no alerts.
+- **Frigate keeps recording.** Anyone who can open Frigate itself still sees everything. To stop the recording, turn the camera off in Frigate or pull its plug.
+
+### Good to know
+
+- Everyone who is signed in sees all cameras in your settings file, unless one is private. A camera that isn't in the file is never shown.
+- When a camera or Frigate doesn't answer, the picture goes away and the page says since when. An old picture is never shown as a new one.
+- A clip is ready about 25 seconds after the event ends. Clips over 150 MB don't play here.
+- If a clip doesn't play, look at how your camera records. Every browser plays H.264, but not every one plays H.265.
+- While Frigate is connected, the bell and Find use its events. The rest of Home is still sample data.
+
 ## Make it yours
 
 | To change | Do this |
@@ -139,6 +204,7 @@ If a program runs on another computer, use an https address with a certificate t
 | Names, colors, theme | Open Settings on the page |
 | Which tabs and blocks show, list names, camera names | Edit `config.js` |
 | Service checks, ad blocking, Game Mode | See [Extra blocks](#extra-blocks) |
+| Real cameras | See [Real cameras](#real-cameras) |
 | Your own chat page | Put its address in `chatAddress` in `config.js`. The Chat tab then opens it |
 | The made-up data | Edit `sample-data.js`, then use **Start over** in Settings |
 | The logo | Edit `houseLeaf` in `app/drawings.js`, `icon.svg`, and `icon-phone.png` for the iPhone Home Screen |
@@ -156,10 +222,7 @@ Two things to know first:
 
 ## What's planned
 
-These are plans, not promises:
-
-- A camera page for real cameras that works with [TwoKnock](https://github.com/LukaPetty/TwoKnock)
-- More extra blocks, if people ask for them
+More extra blocks, if people ask for them. That's a plan, not a promise.
 
 ## Tests
 
@@ -168,14 +231,17 @@ These are plans, not promises:
 - `python3 tests/server_test.py` checks the home server, also as a stranger and with broken requests.
 - `python3 tests/home_browser.py` lets two invented people use the home server at once. It needs Playwright and `openssl`.
 - `python3 tests/services_test.py` and `python3 tests/blocks_browser.py` check the extra blocks, with stand-ins for the three programs that also misbehave.
+- `python3 tests/cameras_test.py` and `python3 tests/cameras_browser.py` do the same for the camera page, with a stand-in for Frigate and a drawn test picture.
 
 I ran the browser tests with the Chromium and WebKit engines (the ones behind Chrome and Safari) at phone, small phone and computer sizes, in light and dark.
 
-I also tried it with the home server on one real iPhone, for one short test. That was before the extra blocks, so those haven't been on a real phone yet.
+I also tried it with the home server on one real iPhone, for one short test. That was before the extra blocks and the camera page, so those haven't been on a real phone yet.
 
 The extra blocks were tested against fresh copies of the real programs on Linux. Game Mode ran with a tiny stand-in program instead of an AI model, so I haven't seen it free a real graphics card yet.
 
-Not tested yet: other versions of the three programs, Pi-hole over https, Android phones, Firefox, starting it or the home server on Windows or a Mac, Caddy, weeks of daily use, and screen readers.
+The camera page was tested against a fresh copy of Frigate 0.18.4 that watched a public stock video, with both of its ports and a view-only account, and with the real TwoKnock and a pretend phone. **It hasn't run with a real camera yet**, and no real iPhone has played its clips.
+
+Not tested yet: other versions of these programs, H.265 recordings, clips over a slow connection, Pi-hole over https, Android phones, Firefox, starting it or the home server on Windows or a Mac, Caddy, weeks of daily use, and screen readers.
 
 ## License
 

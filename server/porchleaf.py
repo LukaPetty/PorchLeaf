@@ -11,8 +11,8 @@ It needs only Python, nothing to install. It always listens on 127.0.0.1. It is 
 network and must stay off the public internet."""
 import argparse, collections, contextlib, getpass, hashlib, hmac, http.server, json, os, re, secrets, signal, socket, sqlite3, sys, threading, time, unicodedata
 from pathlib import Path
-from urllib.parse import urlsplit
-import services
+from urllib.parse import parse_qsl, urlsplit
+import cameras, services
 
 ROOT = Path(__file__).resolve().parent.parent
 HTML, JS, CSS, SVG, FONT, TEXT = 'text/html; charset=utf-8', 'text/javascript; charset=utf-8', 'text/css; charset=utf-8', 'image/svg+xml', 'font/woff2', 'text/plain; charset=utf-8'
@@ -20,7 +20,7 @@ HTML, JS, CSS, SVG, FONT, TEXT = 'text/html; charset=utf-8', 'text/javascript; c
 FILES = {'/': ('index.html', HTML), '/index.html': ('index.html', HTML), '/icon.svg': ('icon.svg', SVG), '/icon-phone.png': ('icon-phone.png', 'image/png'), '/fonts/gabarito.woff2': ('fonts/gabarito.woff2', FONT), '/fonts/OFL.txt': ('fonts/OFL.txt', TEXT)}
 FILES.update({'/' + name: (name, CSS) for name in ('style/base.css', 'style/controls.css', 'style/pages.css')})
 FILES.update({'/' + name: (name, JS) for name in ('config.js', 'sample-data.js', *('app/' + part + '.js' for part in (
-    'main', 'controls', 'demo-chat', 'drawings', 'home-server', 'looks', 'parts', 'read', 'services', 'store', 'pages/blocks', 'pages/chat', 'pages/door', 'pages/home', 'pages/lists', 'pages/people', 'pages/reminders', 'pages/security', 'pages/settings')))})
+    'main', 'cameras', 'controls', 'day', 'demo-chat', 'drawings', 'home-server', 'looks', 'parts', 'read', 'services', 'store', 'pages/blocks', 'pages/chat', 'pages/door', 'pages/home', 'pages/lists', 'pages/live', 'pages/people', 'pages/reminders', 'pages/security', 'pages/settings')))})
 MEMBERS_ONLY = {'/config.js', '/sample-data.js'}   # these can hold household names
 SWITCH = '/app/has-server.js'                      # tells the page that this server is here
 
@@ -32,6 +32,8 @@ PASSWORD_MIN, PASSWORD_MAX = 12, 200
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2 ** 17, 8, 1       # about 128 MB for a moment, each time a password is checked
 HASHES_AT_ONCE, HASH_WAIT = 2, 10
 MAX_CONNECTIONS, CONNECTION_LASTS, QUIET_LASTS = 64, 30, 10
+CLIP_LASTS, MAX_PLAYS, MAX_PLAYS_EACH, PIECE = 600, 12, 5, 65536   # seconds one request for a clip may take, how many at once, and for one person
+FOREVER = 253402300799                             # the end of the year 9999: "until I turn them on". TwoKnock takes any time
 
 class Refused(Exception):
     """An answer that says no, in words the page can show."""
@@ -138,6 +140,11 @@ CREATE TABLE items(id TEXT PRIMARY KEY, list TEXT NOT NULL, place INTEGER NOT NU
 CREATE TABLE reminders(id TEXT PRIMARY KEY, title TEXT NOT NULL, at INTEGER NOT NULL, repeat TEXT NOT NULL, done INTEGER NOT NULL, version INTEGER NOT NULL);
 CREATE TABLE finished(person TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE, op TEXT NOT NULL, body TEXT NOT NULL, result TEXT NOT NULL, time INTEGER NOT NULL, PRIMARY KEY(person, op));
 """
+# Added when missing, so data from before the camera page keeps working, also with an older PorchLeaf. Both use Frigate's camera names.
+CAMERA_TABLES = """
+CREATE TABLE IF NOT EXISTS controls(name TEXT PRIMARY KEY, value INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS hidden(camera TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL);
+"""
 class Trouble(Exception):
     """Something the person at the terminal has to know."""
 class Data:
@@ -156,6 +163,7 @@ class Data:
                 if c.execute('PRAGMA application_id').fetchone()[0] != APPLICATION: raise Trouble('%s is not a PorchLeaf data file. Nothing was changed.' % self.path)
                 if c.execute('PRAGMA user_version').fetchone()[0] != VERSION: raise Trouble('The data was made by another version of PorchLeaf. Nothing was changed.')
                 if c.execute('PRAGMA quick_check').fetchone()[0] != 'ok': raise sqlite3.DatabaseError()
+                if create: c.executescript(CAMERA_TABLES)
         except sqlite3.OperationalError as error: raise Trouble('The data at %s could not be opened: %s.' % (self.path, error)) from None
         except sqlite3.DatabaseError: raise Trouble('The data at %s is damaged. It was left as it is. Put a backup in its place.' % self.path) from None
         except OSError as error: raise Trouble('The data at %s could not be used: %s.' % (self.path, error.strerror)) from None
@@ -242,6 +250,20 @@ def change(c, body):
     c.execute('UPDATE meta SET rev=?', (now,))
     return result
 
+# ---------- Cameras: paused, muted and private ----------
+def controls(c):
+    """private: {Frigate's camera name: since when}. hidden: earlier private times that today's events can still touch."""
+    rows = {r['name']: r['value'] for r in c.execute('SELECT * FROM controls')}; until = rows.get('paused_until', 0)
+    return {'version': rows.get('version', 0), 'paused': until if until > time.time() else 0, **{kind: {name[len(kind) + 1:]: value for name, value in rows.items() if name.startswith(kind + ':')} for kind in ('muted', 'private')},
+        'hidden': [tuple(r) for r in c.execute('SELECT camera, start, stop FROM hidden')]}
+def concealed(now, camera, event):
+    """Was this camera private at any moment of the event, or of the seconds around it that a clip can show? Then it stays hidden."""
+    if camera.frigate in now['private']: return True
+    return any(name == camera.frigate and event['begun'] - 15 < stop and (event['ended'] is None or event['ended'] + 15 > start) for name, start, stop in now['hidden'])
+def keep(c, name, value):
+    if value: c.execute('INSERT OR REPLACE INTO controls VALUES(?,?)', (name, value))
+    else: c.execute('DELETE FROM controls WHERE name=?', (name,))
+
 # ---------- The server ----------
 def device(agent):
     """A few plain words for the list of devices. The rest of what the browser says is not kept."""
@@ -250,22 +272,14 @@ def device(agent):
     app = next((name for sign, name in (('Edg', 'Edge'), ('Firefox', 'Firefox'), ('FxiOS', 'Firefox'), ('CriOS', 'Chrome'), ('Chrome', 'Chrome'), ('Safari', 'Safari')) if sign in agent), '')
     return kind + (', ' + app if app else '')
 
-class House(http.server.ThreadingHTTPServer):
+class Small(http.server.ThreadingHTTPServer):
+    """Listens on this computer only, with room for so many requests at once and so many seconds for each."""
     daemon_threads, block_on_close, request_queue_size, allow_reuse_address = True, False, 32, os.name != 'nt'
-    def __init__(self, data, port=8000, address='', programs=None):
-        super().__init__(('127.0.0.1', port), Handler)
-        self.programs = programs or {}
-        for one in self.programs.values(): one.say = note
-        self.data, self.guesses, self.code, self.secure = data, Guesses(), None, bool(address)
-        if address: self.origins = {address}; name = address[8:]; self.hosts = {name: address, **({} if ':' in name.rpartition(']')[2] else {name + ':443': address})}
-        else: self.hosts = {name + ':%d' % self.server_port: 'http://%s:%d' % (name, self.server_port) for name in ('127.0.0.1', 'localhost')}
-        prefix = '__Host-porchleaf' if self.secure else 'porchleaf'; self.session_cookie, self.known_cookie = prefix, prefix + '-known'
-        self.room, self.open, self.open_lock = threading.BoundedSemaphore(MAX_CONNECTIONS), {}, threading.Lock()
-        with data.read() as c:
-            if not c.execute('SELECT 1 FROM people').fetchone(): self.code = ''.join(secrets.choice('ABCDEFGHJKLMNPQRSTUVWXYZ23456789') for _ in range(12))
+    def __init__(self, port, handler, most):
+        self.room, self.open, self.open_lock = threading.BoundedSemaphore(most), {}, threading.Lock(); super().__init__(('127.0.0.1', port), handler)
     def process_request(self, request, client):
         if not self.room.acquire(blocking=False): self.shutdown_request(request); return
-        with self.open_lock: self.open[request] = time.monotonic()
+        with self.open_lock: self.open[request] = time.monotonic() + CONNECTION_LASTS
         try: super().process_request(request, client)
         except BaseException: self.done_with(request); raise
     def process_request_thread(self, request, client):
@@ -274,38 +288,68 @@ class House(http.server.ThreadingHTTPServer):
     def done_with(self, request):
         with self.open_lock: known = self.open.pop(request, None)
         if known is not None: self.room.release()
+    def longer(self, request, seconds):
+        with self.open_lock:
+            if request in self.open: self.open[request] = time.monotonic() + seconds
     def service_actions(self):
         """Hangs up on anyone who takes too long, also when they keep sending a little."""
         now = time.monotonic()
-        with self.open_lock: slow = [request for request, since in self.open.items() if now - since > CONNECTION_LASTS]
+        with self.open_lock: slow = [request for request, end in self.open.items() if now > end]
         for request in slow:
             with contextlib.suppress(OSError): request.shutdown(socket.SHUT_RDWR)
-    def server_close(self):
-        super().server_close()
-        for one in self.programs.values(): one.close()
     def handle_error(self, request, client): note('a connection failed: ' + type(sys.exc_info()[1]).__name__)
 
+class House(Small):
+    def __init__(self, data, port=8000, address='', programs=None):
+        super().__init__(port, Handler, MAX_CONNECTIONS)
+        self.programs, self.feed, self.plays = programs or {}, None, collections.Counter()
+        for one in self.programs.values(): one.say = note
+        self.data, self.guesses, self.code, self.secure = data, Guesses(), None, bool(address)
+        if address: self.origins = {address}; name = address[8:]; self.hosts = {name: address, **({} if ':' in name.rpartition(']')[2] else {name + ':443': address})}
+        else: self.hosts = {name + ':%d' % self.server_port: 'http://%s:%d' % (name, self.server_port) for name in ('127.0.0.1', 'localhost')}
+        prefix = '__Host-porchleaf' if self.secure else 'porchleaf'; self.session_cookie, self.known_cookie = prefix, prefix + '-known'
+        with data.read() as c:
+            if not c.execute('SELECT 1 FROM people').fetchone(): self.code = ''.join(secrets.choice('ABCDEFGHJKLMNPQRSTUVWXYZ23456789') for _ in range(12))
+    def service_actions(self):
+        super().service_actions()
+        if 'cameras' in self.programs: self.programs['cameras'].tidy()
+    def offer(self, port):
+        """Starts the small list for TwoKnock."""
+        self.feed = Feed(self.data, port); threading.Thread(target=self.feed.serve_forever, daemon=True).start()
+    def server_close(self):
+        super().server_close()
+        if self.feed: self.feed.shutdown(); self.feed.server_close()
+        for one in self.programs.values(): one.close()
+
 def note(words): print(time.strftime('%Y-%m-%d %H:%M:%S ') + words, file=sys.stderr, flush=True)
-ALWAYS = {'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+ALWAYS = {'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Resource-Policy': 'same-origin', 'Cross-Origin-Opener-Policy': 'same-origin', 'Connection': 'close'}
 
 class Handler(http.server.BaseHTTPRequestHandler):
     timeout = QUIET_LASTS   # and HTTP/1.0, so one request for each connection
     def version_string(self): return 'PorchLeaf'
-    route = '(not a page)'
+    route, quiet = '(not a page)', False
     def do_GET(self): self.answer()
     def do_HEAD(self): self.answer()
     def do_POST(self): self.answer()
     def log_message(self, *a): pass   # the standard log would print whole addresses
     def send_error(self, code, message=None, explain=None): self.reply(code, {'error': 'That request was not understood.', 'code': 'bad'})
-    def reply(self, status, body, kind='application/json', cookies=(), keep='no-store'):
+    def reply(self, status, body, kind='application/json', cookies=(), keep='no-store', more=None):
+        if isinstance(body, Play): return self.stream(status, body, more)
         if not isinstance(body, bytes): body = json.dumps(body, separators=(',', ':')).encode()
-        if status >= 400: note('%d %s' % (status, self.route))   # never what was sent, who sent it or a token
+        if status >= 400 and not self.quiet: note('%d %s' % (status, self.route))   # never what was sent, who sent it or a token
         self.send_response(status)
-        for name, value in {**ALWAYS, 'Content-Type': kind, 'Content-Length': str(len(body)), 'Cache-Control': keep}.items(): self.send_header(name, value)
+        for name, value in {**ALWAYS, 'Content-Type': kind, 'Content-Length': str(len(body)), 'Cache-Control': keep, **(more or {})}.items(): self.send_header(name, value)
         for cookie in cookies: self.send_header('Set-Cookie', cookie)
         self.end_headers()
         if getattr(self, 'command', '') != 'HEAD': self.wfile.write(body)
+    def stream(self, status, play, more):
+        try:
+            self.send_response(status)
+            for name, value in {**ALWAYS, 'Content-Type': 'video/mp4', 'Content-Length': str(play.stop - play.start), 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', **more}.items(): self.send_header(name, value)
+            self.end_headers()
+            for piece in play.pieces(): self.wfile.write(piece)
+        finally: play.done()
     def answer(self):
         try: answer = self.work()
         except Refused as no: answer = (no.status, {'error': no.words, 'code': no.code, **no.more})
@@ -387,7 +431,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with self.server.data.read() as c:
             try: row = self.who(c)
             except Refused: return 200, {'setup': False, 'person': None}
-        return 200, {'setup': False, 'person': {'id': row['id'], 'name': row['name'], 'owner': bool(row['owner'])}}
+        return 200, {'setup': False, 'person': {'id': row['id'], 'name': row['name'], 'owner': bool(row['owner'])}, 'cameras': 'cameras' in self.server.programs}
     def first_owner(self, body):
         code, name, password = shape(body, 'code', 'name', 'password'); want = self.server.code
         if not want: raise Refused(409, 'ready', 'This server already has an owner. Sign in, or ask the owner for an invite.')
@@ -477,7 +521,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     # The programs behind the extra blocks. Everyone signed in may see them; only an owner may change something.
     def services(self, _):
         with self.server.data.read() as c: self.who(c)
-        return 200, {kind: one.look() for kind, one in self.server.programs.items()}
+        return 200, {kind: one.look() for kind, one in self.server.programs.items() if kind != 'cameras'}
     def adblock(self, body):
         self.owner_only(); minutes, seen = shape(body, 'minutes', 'seen')
         if type(minutes) is not int or minutes not in (0, 5, 30): raise bad()
@@ -493,6 +537,90 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try: return 200, one.change(seen, wanted)
         except services.Changed: raise Refused(409, 'changed', CHANGED, now=one.shown()) from None
         except services.Failed as error: raise Refused(502, 'program', services.WORDS[error.why] % one.name + ' Check whether it changed.', now=one.shown()) from None
+
+    # Cameras. Every request asks again who this is and what is private, also after the picture has come in.
+    def frigate(self):
+        one = self.server.programs.get('cameras')
+        if not one: raise Refused(409, 'unset', 'No cameras are set up on this server.')
+        return one
+    def asked(self, query, **patterns):
+        with self.server.data.read() as c: self.who(c)
+        try: pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=True, max_num_fields=4, errors='strict')
+        except ValueError: raise bad() from None
+        got = dict(pairs); got.pop('t', None)   # "t" only keeps a browser from showing an older picture again
+        if len(dict(pairs)) != len(pairs): raise bad()
+        return [match(pattern, value) for pattern, value in zip(patterns.values(), shape(got, *patterns))]
+    def camera(self, c, which):
+        """A camera this person may see right now."""
+        self.who(c); camera = self.frigate().cameras.get(which)
+        if not camera: raise Refused(404, 'missing', 'There is no such camera.')
+        if camera.frigate in controls(c)['private']: raise Refused(403, 'private', 'This camera is private right now.')
+        return camera
+    def event(self, c, which):
+        """One of today's events from a camera in the settings file, unless it was private then. All refusals look the same."""
+        self.who(c); one = self.frigate(); event = one.find(which)
+        if not event or concealed(controls(c), one.cameras[event['camera']], event): raise Refused(404, 'missing', 'There is no such event.')
+        return event
+    def checked(self, find, which, work):
+        with self.server.data.read() as c: found = find(c, which)
+        try: got = work(found)
+        except services.Failed as error: self.quiet = error.why in ('dark', 'missing'); raise Refused(404 if self.quiet else 502, 'program', services.WORDS[error.why].replace('%s', 'Frigate')) from None
+        with self.server.data.read() as c: find(c, which)   # it may have become private while the picture was on its way
+        return got
+    def overview(self, now):
+        one = self.frigate(); got, feed = one.look(), self.server.feed; read = got['state'] == 'read'; cams = []
+        for camera in one.cameras.values():
+            private = camera.frigate in now['private']; cams.append({'id': camera.id, 'name': camera.name, 'muted': camera.frigate in now['muted'], 'private': private})
+            if not private: cams[-1].update({'live': read and got['live'].get(camera.id, False), 'since': int(one.last.get(camera.id, 0) * 1000)})
+        events = [{**{name: event[name] for name in ('id', 'camera', 'kind', 'what', 'min', 'says')}, 'at': int(event['begun'] * 1000), 'going': event['ended'] is None, 'clip': one.clip_state(event)}
+            for event in sorted(got['events'].values(), key=lambda event: (event['begun'], event['id'])) if not concealed(now, one.cameras[event['camera']], event)] if read else []
+        return {'state': got['state'], 'clock': one.clock(), **{name: got[name] for name in ('why', 'age') if name in got}, 'version': now['version'], 'paused': -1 if now['paused'] >= FOREVER else now['paused'] * 1000,
+            'feed': {'asked': int(time.monotonic() - feed.asked) if feed.asked else None} if feed else None, 'cameras': cams, 'events': events, 'more': read and got['more']}
+    def cameras(self, _):
+        with self.server.data.read() as c: self.who(c); now = controls(c)
+        return 200, self.overview(now)
+    def cameras_change(self, body):
+        self.owner_only(); do = body.get('do') if isinstance(body, dict) else None; one, now = self.frigate(), int(time.time())
+        if do == 'pause':
+            _, version, minutes = shape(body, 'do', 'version', 'minutes'); name = 'paused_until'
+            if minutes is not None and (type(minutes) is not int or minutes not in (0, 30, 60)): raise bad()
+            value = FOREVER if minutes is None else minutes and now + minutes * 60
+        elif do in ('muted', 'private'):
+            _, version, which, on = shape(body, 'do', 'version', 'camera', 'on'); camera = one.cameras.get(match('[a-z0-9-]{1,40}', which)); value = now if truth(on) else 0
+            if not camera: raise bad()
+            name = do + ':' + camera.frigate
+        else: raise bad()
+        whole(version, 0, 2 ** 53)
+        if do != 'private' and not self.server.feed: raise Refused(409, 'unset', 'TwoKnock isn’t connected, so there are no alerts to pause or mute.')
+        with self.server.data.write() as c:
+            self.who(c, owner=True); before = controls(c)
+            if version != before['version']: raise Refused(409, 'changed', CHANGED, now=self.overview(before))
+            if do == 'private':
+                c.execute('DELETE FROM hidden WHERE stop<?', (now - 3 * DAY,)); since = before['private'].get(camera.frigate)
+                if since and not on: c.execute('INSERT INTO hidden VALUES(?,?,?)', (camera.frigate, min(since, now), now + 1))
+                value = value and since or value   # turned on twice: the first time counts
+            keep(c, name, value); keep(c, 'version', version + 1); after = controls(c)
+        if do == 'private' and on: one.forget(camera.id)
+        return 200, self.overview(after)
+    def camera_picture(self, query):
+        which, size = self.asked(query, camera='[a-z0-9-]{1,40}', size='small|big'); one = self.frigate()
+        raw, kind = self.checked(self.camera, which, lambda camera: one.picture(camera, size)); return 200, raw, {'kind': kind}
+    def event_picture(self, query):
+        which, size = self.asked(query, id=cameras.EVENT, size='small|big'); one = self.frigate()
+        raw, kind = self.checked(self.event, which, lambda event: one.event_picture(event, size)); return 200, raw, {'kind': kind}
+    def clip(self, query):
+        which, one = self.asked(query, id=cameras.EVENT)[0], self.frigate()
+        with self.server.data.read() as c: person = self.who(c)['id']; event = self.event(c, which)
+        if one.clip_state(event) != 'yes': raise Refused(404, 'missing', 'There is no clip of this event yet.' if event['video'] else 'There is no clip of this event.')
+        play = Play(self, which, person)   # takes one of the places
+        try:
+            self.server.longer(self.request, CLIP_LASTS); play.clip = self.checked(self.event, which, one.clip); size = play.clip.size
+            wanted = re.fullmatch(r'bytes=([0-9]{0,15})-([0-9]{0,15})', '' if self.headers.get('If-Range') else self.only('Range').replace(' ', ''), re.ASCII); first, last = wanted.groups() if wanted else ('', '')
+            if not first and not last or first and last and int(last) < int(first): play.start, play.stop = 0, size; return 200, play, {'more': {}}   # none, several or a senseless one: all of it
+            start, stop = (int(first), min(size, int(last) + 1 if last else size)) if first else (max(0, size - int(last)), size)
+            if start >= size: play.done(); return 416, b'', {'more': {'Content-Range': 'bytes */%d' % size}}
+            play.start, play.stop = start, stop; return 206, play, {'more': {'Content-Range': 'bytes %d-%d/%d' % (start, stop - 1, size)}}
+        except BaseException: play.done(); raise
 
     def people(self, _):
         with self.server.data.read() as c:
@@ -529,10 +657,56 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 for table in ('sessions', 'known'): c.execute('DELETE FROM %s WHERE person=?' % table, (which,))
         return 200, {}
+class Play:
+    """One clip on its way to one person. It stops within a second when the camera becomes private or the person is signed out."""
+    def __init__(self, handler, which, person):
+        self.handler, self.which, self.person, self.house, self.clip, self.start, self.stop = handler, which, person, handler.server, None, 0, 0
+        with self.house.open_lock:
+            if self.house.plays[person] >= MAX_PLAYS_EACH or sum(self.house.plays.values()) >= MAX_PLAYS: self.person = None; raise Refused(429, 'busy', 'Too many clips are playing. Close one and try again.')
+            self.house.plays[person] += 1
+    def pieces(self):
+        checked = time.monotonic()
+        while self.start < self.stop:
+            if time.monotonic() - checked > .5:
+                try:
+                    with self.house.data.read() as c: self.handler.event(c, self.which)
+                except (Refused, sqlite3.Error): return
+                checked = time.monotonic()
+            piece = self.clip.piece(self.start, min(PIECE, self.stop - self.start)); self.start += len(piece)
+            if not piece: return
+            yield piece
+    def done(self):
+        self.clip = None   # lets go of the file
+        with self.house.open_lock:
+            if self.person: self.house.plays[self.person] -= 1; self.person = None; self.house.plays += collections.Counter()   # forgets the zeros
 def INVITE_OVER(): return Refused(403, 'invite', 'This invite was already used or is too old. Ask the owner for a new one.')
-ACTIONS = {'/api/me': ('GET', 0, Handler.me), '/api/state': ('GET', 0, Handler.state), '/api/people': ('GET', 0, Handler.people), '/api/services': ('GET', 0, Handler.services), '/api/change': ('POST', BIG_BODY, Handler.change),
+ACTIONS = {'/api/me': ('GET', 0, Handler.me), '/api/state': ('GET', 0, Handler.state), '/api/people': ('GET', 0, Handler.people), '/api/services': ('GET', 0, Handler.services), '/api/cameras': ('GET', 0, Handler.cameras),
+    '/api/cameras/picture': ('GET', 0, Handler.camera_picture), '/api/cameras/event': ('GET', 0, Handler.event_picture), '/api/cameras/clip': ('GET', 0, Handler.clip), '/api/change': ('POST', BIG_BODY, Handler.change),
     **{'/api/' + path: ('POST', SMALL_BODY, action) for path, action in {'setup': Handler.first_owner, 'join': Handler.join, 'signin': Handler.signin, 'signout': Handler.signout, 'password': Handler.password, 'device/signout': Handler.device_out,
-        'invite': Handler.invite, 'invite/cancel': Handler.invite_cancel, 'person/signout': Handler.person_out, 'person/remove': Handler.person_remove, 'adblock': Handler.adblock, 'gamemode': Handler.gamemode}.items()}}
+        'invite': Handler.invite, 'invite/cancel': Handler.invite_cancel, 'person/signout': Handler.person_out, 'person/remove': Handler.person_remove, 'adblock': Handler.adblock, 'gamemode': Handler.gamemode, 'cameras/change': Handler.cameras_change}.items()}}
+
+# ---------- The list for TwoKnock ----------
+class Feed(Small):
+    """Says what is paused, muted or private, in the format TwoKnock reads. TwoKnock asks without a password, so every program on
+    this computer can read it: a time and Frigate's camera names, nothing else. A browser gets nothing."""
+    def __init__(self, data, port): self.data, self.asked = data, 0; super().__init__(port, FeedHandler, 8)
+class FeedHandler(http.server.BaseHTTPRequestHandler):
+    timeout = 5
+    def version_string(self): return 'PorchLeaf'
+    def log_message(self, *a): pass
+    def say(self, status, words):
+        raw = json.dumps(words).encode(); self.send_response(status)
+        for name, value in {'Content-Type': 'application/json', 'Content-Length': str(len(raw)), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin', 'Connection': 'close'}.items(): self.send_header(name, value)
+        self.end_headers(); self.wfile.write(raw)
+    def send_error(self, code, message=None, explain=None): self.say(code, {'error': 'That request was not understood.'})
+    def do_GET(self):
+        hosts = ['%s:%d' % (name, self.server.server_port) for name in ('127.0.0.1', 'localhost')]
+        if (self.headers.get_all('Host') or []) not in [[host] for host in hosts] or any(self.headers.get(name) for name in ('Origin', 'Sec-Fetch-Site', 'Sec-Fetch-Mode')): return self.say(403, {'error': 'This is only for TwoKnock.'})
+        if self.path != '/alerts': return self.say(404, {'error': 'There is nothing here.'})
+        try:
+            with self.server.data.read() as c: now = controls(c)
+        except (sqlite3.Error, OSError) as error: note('the list for TwoKnock could not be read: ' + type(error).__name__); return self.say(503, {'error': 'The settings could not be read.'})   # never an empty list
+        self.server.asked = time.monotonic(); self.say(200, {'paused_until': now['paused'], 'muted': sorted(now['muted']), 'privacy': sorted(now['private'])})
 
 # ---------- The terminal ----------
 def backup(data, target):
@@ -551,7 +725,7 @@ def backup(data, target):
         with contextlib.suppress(OSError): target.unlink()
         if isinstance(error, sqlite3.Error): raise Trouble('No backup was made: %s.' % error) from None
         raise
-    print('Saved to %s. It holds your lists, reminders, names and scrambled passwords, so keep it private.' % target)
+    print('Saved to %s. It holds your lists, reminders, names, scrambled passwords and which cameras are private, so keep it private.' % target)
 def reset_password(data, name):
     with data.read() as c: people = c.execute('SELECT * FROM people ORDER BY created').fetchall()
     row = next((r for r in people if name and r['key'] == name_key(person_name(name))), None)
@@ -592,12 +766,21 @@ def main(words=None):
         address = clean_address(said.address); programs = services.read_settings(path, ROOT); data = Data(said.data)
         try: house = House(data, said.port, address, programs)
         except (OSError, OverflowError) as error: raise Trouble('Port %d can’t be used: %s. Choose another one with --port.' % (said.port, getattr(error, 'strerror', None) or error)) from None
+        watching = programs.get('cameras')
+        if watching and watching.feed:
+            try: house.offer(watching.feed)
+            except OSError as error: raise Trouble('The feed port %d can’t be used: %s. Choose another one in the settings file.' % (watching.feed, error.strerror)) from None
     except (Trouble, services.Trouble) as error: sys.exit(str(error))
     except Refused as error: sys.exit(error.words)
     except sqlite3.Error as error: sys.exit('The data could not be used: %s.' % error)
     print('PorchLeaf is at %s' % (address or 'http://127.0.0.1:%d' % house.server_port) + ('  (this server listens on http://127.0.0.1:%d)' % house.server_port if address else ''))
     print('Data: %s' % data.path)
-    if programs: print('Extra blocks: %s, set up in %s' % (', '.join(programs), path)); signal.signal(signal.SIGTERM, signal.default_int_handler)   # so a stop from outside also gives the Pi-hole sign-in back
+    if watching:
+        with data.read() as c: now = controls(c)
+        left = sorted({*now['muted'], *now['private']} - {one.frigate for one in watching.cameras.values()})
+        if watching.feed: print('List for TwoKnock: http://127.0.0.1:%d/alerts' % watching.feed)
+        if left: print('Still muted or private, but no longer in the settings file: %s. List them again to change that.' % ', '.join(left))
+    if programs: print('Connected: %s, set up in %s' % (', '.join(programs), path)); signal.signal(signal.SIGTERM, signal.default_int_handler)   # so a stop from outside also gives the Pi-hole sign-in back
     if house.code: print('\nNobody lives here yet. Open the page and use this setup code to become the owner:\n\n    %s\n' % '-'.join(house.code[i:i + 4] for i in (0, 4, 8)))
     print('Press Ctrl+C to stop.', flush=True)
     with contextlib.suppress(KeyboardInterrupt): house.serve_forever()

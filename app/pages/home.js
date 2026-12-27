@@ -3,10 +3,11 @@ import {readItems, readWhen, startAt, dateOf, dayName, dayOf, clock, midnight, t
 import {typeBox, saving, sheet, round, choice, when, count, replay} from '../parts.js';
 import blocks from './blocks.js';
 import {houseLeaf, sky, skyName, scene} from '../drawings.js';
+import {livePicture} from './live.js';
 
 const time = at => { const d = new Date(at); return clock(d.getHours() * 60 + d.getMinutes()); };
 export default function (main, app) {
-  const {store, looks, names, cameras, tiles, has, go} = app, redraw = [];
+  const {store, looks, names, cameras, cams, tiles, has, go} = app, redraw = [], leaving = [];
 
   /* ---------- Head: the logo, a greeting and the bell ---------- */
   const EXTRA = tiles.filter(tile => ['checks', 'adblock', 'gamemode'].includes(tile)), {services} = app, fact = h('p', {class: 'fact'});
@@ -16,13 +17,13 @@ export default function (main, app) {
   redraw.push(() => {
     const hour = today().getHours(), you = looks.you(), unread = store.alerts().filter(a => a.unread).length;
     hello.textContent = (hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening') + (you ? ', ' + you : '');
-    const real = [store.shared ? 'Lists are shared' : '', EXTRA.some(services.live) ? 'services are live' : ''].filter(Boolean).join(', '), says = real ? real + ', the rest is sample data' : 'Showing sample data'; if (fact.textContent !== says) fact.textContent = says;
+    const real = [store.shared ? 'Lists are shared' : '', cams ? 'cameras are real' : '', EXTRA.some(services.live) ? 'services are live' : ''].filter(Boolean).join(', '), says = real ? real + ', the rest is sample data' : 'Showing sample data'; if (fact.textContent !== says) fact.textContent = says;
     badge.hidden = !unread; badge.textContent = unread > 9 ? '9+' : unread; bell.setAttribute('aria-label', unread ? count(unread, 'new alert') : 'Alerts');
   });
   function openAlerts() {
     const alerts = store.alerts(), rows = kind => alerts.filter(a => a.kind === kind), box = h('div', {class: 'results'});
-    const part = (title, list, page) => { if (list.length) box.append(h('h3', {}, title), ...list.map(a => h(has(page) ? 'button' : 'div', {class: 'result', onclick: has(page) ? () => go(page, a.event ? {event: a.event} : null) : null}, h('strong', {}, a.title), h('small', {}, (a.unread ? 'New · ' : '') + (a.kind === 'event' ? clock(a.min) + ' · ' + a.camera : (a.at < Date.now() ? 'Due since ' : '') + when(a.at)))))); };
-    part('Reminders', rows('reminder'), 'reminders'); part('Sample events', rows('event'), 'security');
+    const part = (title, list, page) => { if (list.length) box.append(h('h3', {}, title), ...list.slice(0, 40).map(a => h(has(page) ? 'button' : 'div', {class: 'result', onclick: has(page) ? () => go(page, a.event ? {event: a.event} : null) : null}, h('strong', {}, a.title), h('small', {}, (a.unread ? 'New · ' : '') + (a.kind === 'event' ? clock(a.min) + ' · ' + a.camera : (a.at < Date.now() ? 'Due since ' : '') + when(a.at)))))); };
+    part('Reminders', rows('reminder'), 'reminders'); part(cams ? 'Seen today' : 'Sample events', rows('event'), 'security');
     sheet('Alerts', alerts.length ? box : h('p', {class: 'lead'}, 'Nothing new'));
     const fresh = alerts.filter(a => a.unread).map(a => a.id); if (fresh.length) store.readAlerts(fresh).catch(error => toast(error.message));
   }
@@ -66,7 +67,7 @@ export default function (main, app) {
   }
   function find() {
     const results = h('div', {class: 'results', role: 'status'}), field = h('input', {type: 'text', class: 'line', 'aria-label': 'Find', placeholder: 'Find', maxlength: '100', autocomplete: 'off', enterkeyhint: 'search', value: box.field.value.trim().slice(0, 100)});
-    const draw = () => { const found = store.find(field.value); results.replaceChildren(...(found.length ? found.map(f => { const page = {list: 'lists', reminder: 'reminders', event: 'security', calendar: ''}[f.kind], open = page && has(page); return h(open ? 'button' : 'div', {class: 'result', onclick: open ? () => go(page, f.event ? {event: f.event} : null) : null}, h('strong', {}, f.title), h('small', {}, {list: f.where, reminder: 'Reminder', calendar: 'Calendar', event: 'Sample event, ' + f.where}[f.kind] + (f.at ? ' · ' + when(f.at) : ''))); }) : [h('p', {class: 'lead'}, field.value.trim().length < 2 ? 'Type at least two letters.' : 'Nothing found')])); };
+    const draw = () => { const found = store.find(field.value); results.replaceChildren(...(found.length ? found.map(f => { const page = {list: 'lists', reminder: 'reminders', event: 'security', calendar: ''}[f.kind], open = page && has(page); return h(open ? 'button' : 'div', {class: 'result', onclick: open ? () => go(page, f.event ? {event: f.event} : null) : null}, h('strong', {}, f.title), h('small', {}, {list: f.where, reminder: 'Reminder', calendar: 'Calendar', event: (cams ? 'Seen today, ' : 'Sample event, ') + f.where}[f.kind] + (f.at ? ' · ' + when(f.at) : ''))); }) : [h('p', {class: 'lead'}, field.value.trim().length < 2 ? 'Type at least two letters.' : 'Nothing found')])); };
     field.addEventListener('input', draw); draw(); sheet('Find', field, results);
   }
 
@@ -137,6 +138,7 @@ export default function (main, app) {
       return el;
     },
     security() {
+      if (cams) return realCameras();
       if (!cameras.length) return null;
       let at = 0; const art = h('div', {class: 'picture'}), name = h('span', {class: 'pill'}), line = h('p', {class: 'camera-line'});
       const el = h('section', {class: 'tile wide', 'data-page': 'security', 'data-kind': 'security'}, art, hit('', 'Show the next picture', () => { at = (at + 1) % cameras.length; draw(); }), h('div', {class: 'camera-labels'}, name, has('security') ? h('a', {class: 'pill light', href: '#security'}, 'All cameras') : null), line);
@@ -144,10 +146,22 @@ export default function (main, app) {
       redraw.push(draw); return el;
     }
   };
+  /* Real cameras: one picture that keeps up while Home is open. A tap shows the next camera. */
+  function realCameras() {
+    let id = ''; const name = h('span', {class: 'pill'}), line = h('p', {class: 'camera-line'}), shown = livePicture(cams, () => id, 'big', 8000); shown.el.classList.add('picture');
+    const move = () => { const all = cams.get().cameras; if (all.length) id = all[(all.findIndex(c => c.id === id) + 1) % all.length].id; draw(); shown.draw(); };
+    const el = h('section', {class: 'tile wide', 'data-page': 'security', 'data-kind': 'security'}, shown.el, hit('', 'Show the next camera', move), h('div', {class: 'camera-labels'}, name, has('security') ? h('a', {class: 'pill light', href: '#security'}, 'All cameras') : null), line);
+    function draw() {
+      const view = cams.get(); if (!id && view.cameras.length) id = view.cameras[0].id;
+      const c = cams.camera(id), last = view.events.filter(e => e.camera === id).pop(), says = view.state === 'unknown' ? view.why : view.state === 'waiting' ? 'Looking…' : c?.private ? 'Private right now' : last ? last.says + ' · ' + clock(last.min) : 'Nothing seen today';
+      name.textContent = c ? c.name : 'Cameras'; if (line.textContent !== says) line.textContent = says;
+    }
+    redraw.push(draw); leaving.push(shown.stop); return el;
+  }
   grid.append(...tiles.map(tile => make[tile]()).filter(Boolean)); main.append(grid);
 
   const draw = () => { for (const part of redraw) part(); };
-  draw(); const stops = [store.watch(draw), EXTRA.length ? services.watch(draw) : () => {}], timer = setInterval(draw, 30000), seen = () => { if (!document.hidden) draw(); };
+  draw(); const stops = [store.watch(draw), EXTRA.length ? services.watch(draw) : () => {}, cams ? cams.watch(draw) : () => {}, ...leaving], timer = setInterval(draw, 30000), seen = () => { if (!document.hidden) draw(); };
   document.addEventListener('visibilitychange', seen);
   return () => { for (const stop of stops) stop(); clearInterval(timer); document.removeEventListener('visibilitychange', seen); };
 }
