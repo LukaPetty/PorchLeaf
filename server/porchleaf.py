@@ -5,12 +5,14 @@
     python3 server/porchleaf.py --address https://home.example.net   start it behind a private HTTPS address
     python3 server/porchleaf.py backup FILE                          copy the data to a new file, also while it runs
     python3 server/porchleaf.py reset-password "NAME"                set a new password and sign that person out everywhere
+    python3 server/porchleaf.py check                                try the programs in your settings file, changing nothing
 
 It needs only Python, nothing to install. It always listens on 127.0.0.1. It is made for one household on a private
 network and must stay off the public internet."""
-import argparse, collections, contextlib, getpass, hashlib, hmac, http.server, json, os, re, secrets, socket, sqlite3, sys, threading, time, unicodedata
+import argparse, collections, contextlib, getpass, hashlib, hmac, http.server, json, os, re, secrets, signal, socket, sqlite3, sys, threading, time, unicodedata
 from pathlib import Path
 from urllib.parse import urlsplit
+import services
 
 ROOT = Path(__file__).resolve().parent.parent
 HTML, JS, CSS, SVG, FONT, TEXT = 'text/html; charset=utf-8', 'text/javascript; charset=utf-8', 'text/css; charset=utf-8', 'image/svg+xml', 'font/woff2', 'text/plain; charset=utf-8'
@@ -18,7 +20,7 @@ HTML, JS, CSS, SVG, FONT, TEXT = 'text/html; charset=utf-8', 'text/javascript; c
 FILES = {'/': ('index.html', HTML), '/index.html': ('index.html', HTML), '/icon.svg': ('icon.svg', SVG), '/icon-phone.png': ('icon-phone.png', 'image/png'), '/fonts/gabarito.woff2': ('fonts/gabarito.woff2', FONT), '/fonts/OFL.txt': ('fonts/OFL.txt', TEXT)}
 FILES.update({'/' + name: (name, CSS) for name in ('style/base.css', 'style/controls.css', 'style/pages.css')})
 FILES.update({'/' + name: (name, JS) for name in ('config.js', 'sample-data.js', *('app/' + part + '.js' for part in (
-    'main', 'controls', 'demo-chat', 'drawings', 'home-server', 'looks', 'parts', 'read', 'store', 'pages/chat', 'pages/door', 'pages/home', 'pages/lists', 'pages/people', 'pages/reminders', 'pages/security', 'pages/settings')))})
+    'main', 'controls', 'demo-chat', 'drawings', 'home-server', 'looks', 'parts', 'read', 'services', 'store', 'pages/blocks', 'pages/chat', 'pages/door', 'pages/home', 'pages/lists', 'pages/people', 'pages/reminders', 'pages/security', 'pages/settings')))})
 MEMBERS_ONLY = {'/config.js', '/sample-data.js'}   # these can hold household names
 SWITCH = '/app/has-server.js'                      # tells the page that this server is here
 
@@ -250,8 +252,10 @@ def device(agent):
 
 class House(http.server.ThreadingHTTPServer):
     daemon_threads, block_on_close, request_queue_size, allow_reuse_address = True, False, 32, os.name != 'nt'
-    def __init__(self, data, port=8000, address=''):
+    def __init__(self, data, port=8000, address='', programs=None):
         super().__init__(('127.0.0.1', port), Handler)
+        self.programs = programs or {}
+        for one in self.programs.values(): one.say = note
         self.data, self.guesses, self.code, self.secure = data, Guesses(), None, bool(address)
         if address: self.origins = {address}; name = address[8:]; self.hosts = {name: address, **({} if ':' in name.rpartition(']')[2] else {name + ':443': address})}
         else: self.hosts = {name + ':%d' % self.server_port: 'http://%s:%d' % (name, self.server_port) for name in ('127.0.0.1', 'localhost')}
@@ -276,6 +280,9 @@ class House(http.server.ThreadingHTTPServer):
         with self.open_lock: slow = [request for request, since in self.open.items() if now - since > CONNECTION_LASTS]
         for request in slow:
             with contextlib.suppress(OSError): request.shutdown(socket.SHUT_RDWR)
+    def server_close(self):
+        super().server_close()
+        for one in self.programs.values(): one.close()
     def handle_error(self, request, client): note('a connection failed: ' + type(sys.exc_info()[1]).__name__)
 
 def note(words): print(time.strftime('%Y-%m-%d %H:%M:%S ') + words, file=sys.stderr, flush=True)
@@ -467,6 +474,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 with self.server.data.read() as c: self.who(c); no.more['state'] = state(c)
             raise
 
+    # The programs behind the extra blocks. Everyone signed in may see them; only an owner may change something.
+    def services(self, _):
+        with self.server.data.read() as c: self.who(c)
+        return 200, {kind: one.look() for kind, one in self.server.programs.items()}
+    def adblock(self, body):
+        self.owner_only(); minutes, seen = shape(body, 'minutes', 'seen')
+        if type(minutes) is not int or minutes not in (0, 5, 30): raise bad()
+        return self.switch('adblock', match(r'on|off|paused|brief', seen), minutes)
+    def gamemode(self, body):
+        self.owner_only(); games, seen = shape(body, 'games', 'seen')
+        return self.switch('gamemode', match(r'ai|games|moving', seen), truth(games))
+    def owner_only(self):
+        with self.server.data.read() as c: self.who(c, owner=True)
+    def switch(self, kind, seen, wanted):
+        one = self.server.programs.get(kind)
+        if not one: raise Refused(409, 'unset', 'That is not set up on this server.')
+        try: return 200, one.change(seen, wanted)
+        except services.Changed: raise Refused(409, 'changed', CHANGED, now=one.shown()) from None
+        except services.Failed as error: raise Refused(502, 'program', services.WORDS[error.why] % one.name + ' Check whether it changed.', now=one.shown()) from None
+
     def people(self, _):
         with self.server.data.read() as c:
             me, now = self.who(c), int(time.time())
@@ -503,9 +530,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 for table in ('sessions', 'known'): c.execute('DELETE FROM %s WHERE person=?' % table, (which,))
         return 200, {}
 def INVITE_OVER(): return Refused(403, 'invite', 'This invite was already used or is too old. Ask the owner for a new one.')
-ACTIONS = {'/api/me': ('GET', 0, Handler.me), '/api/state': ('GET', 0, Handler.state), '/api/people': ('GET', 0, Handler.people), '/api/change': ('POST', BIG_BODY, Handler.change),
+ACTIONS = {'/api/me': ('GET', 0, Handler.me), '/api/state': ('GET', 0, Handler.state), '/api/people': ('GET', 0, Handler.people), '/api/services': ('GET', 0, Handler.services), '/api/change': ('POST', BIG_BODY, Handler.change),
     **{'/api/' + path: ('POST', SMALL_BODY, action) for path, action in {'setup': Handler.first_owner, 'join': Handler.join, 'signin': Handler.signin, 'signout': Handler.signout, 'password': Handler.password, 'device/signout': Handler.device_out,
-        'invite': Handler.invite, 'invite/cancel': Handler.invite_cancel, 'person/signout': Handler.person_out, 'person/remove': Handler.person_remove}.items()}}
+        'invite': Handler.invite, 'invite/cancel': Handler.invite_cancel, 'person/signout': Handler.person_out, 'person/remove': Handler.person_remove, 'adblock': Handler.adblock, 'gamemode': Handler.gamemode}.items()}}
 
 # ---------- The terminal ----------
 def backup(data, target):
@@ -545,24 +572,32 @@ def clean_address(value):
 def data_place():
     base = os.environ.get('LOCALAPPDATA') if os.name == 'nt' else os.environ.get('XDG_DATA_HOME')
     return Path(base or Path.home() / '.local' / 'share') / 'porchleaf' / 'home.db'
+def check(path):
+    found = services.read_settings(path, ROOT)
+    if not found: raise Trouble('Nothing is set up. The settings file goes here: %s. The README has an example.' % path)
+    if not services.check(found, print): sys.exit(1)
 def main(words=None):
     ask = argparse.ArgumentParser(description='PorchLeaf’s home server: a sign-in and shared lists for one household.')
-    ask.add_argument('do', nargs='?', default='start', choices=['start', 'backup', 'reset-password']); ask.add_argument('what', nargs='?', default='', help='the new file for backup, or the name for reset-password')
+    ask.add_argument('do', nargs='?', default='start', choices=['start', 'backup', 'reset-password', 'check']); ask.add_argument('what', nargs='?', default='', help='the new file for backup, or the name for reset-password')
     ask.add_argument('--data', default=str(data_place()), help='where the data is kept (%(default)s)'); ask.add_argument('--port', type=int, default=8000)
+    ask.add_argument('--services', default='', help='the settings file for the extra blocks (services.ini next to the data)')
     ask.add_argument('--address', default='', help='the private https address your phones open'); said = ask.parse_args(words); os.umask(0o077)
     try:
         if said.do == 'backup':
             if not said.what: raise Trouble('Say where the backup should go, like: backup ~/porchleaf-backup.db')
             return backup(Data(said.data, create=False), said.what)
         if said.do == 'reset-password': return reset_password(Data(said.data, create=False), said.what)
-        address = clean_address(said.address); data = Data(said.data)
-        try: house = House(data, said.port, address)
+        path = said.services or str(Path(said.data).expanduser().resolve().parent / 'services.ini')
+        if said.do == 'check': return check(path)
+        address = clean_address(said.address); programs = services.read_settings(path, ROOT); data = Data(said.data)
+        try: house = House(data, said.port, address, programs)
         except (OSError, OverflowError) as error: raise Trouble('Port %d can’t be used: %s. Choose another one with --port.' % (said.port, getattr(error, 'strerror', None) or error)) from None
-    except Trouble as error: sys.exit(str(error))
+    except (Trouble, services.Trouble) as error: sys.exit(str(error))
     except Refused as error: sys.exit(error.words)
     except sqlite3.Error as error: sys.exit('The data could not be used: %s.' % error)
     print('PorchLeaf is at %s' % (address or 'http://127.0.0.1:%d' % house.server_port) + ('  (this server listens on http://127.0.0.1:%d)' % house.server_port if address else ''))
     print('Data: %s' % data.path)
+    if programs: print('Extra blocks: %s, set up in %s' % (', '.join(programs), path)); signal.signal(signal.SIGTERM, signal.default_int_handler)   # so a stop from outside also gives the Pi-hole sign-in back
     if house.code: print('\nNobody lives here yet. Open the page and use this setup code to become the owner:\n\n    %s\n' % '-'.join(house.code[i:i + 4] for i in (0, 4, 8)))
     print('Press Ctrl+C to stop.', flush=True)
     with contextlib.suppress(KeyboardInterrupt): house.serve_forever()

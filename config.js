@@ -4,7 +4,7 @@ export default {
   assistantName: 'PorchLeaf',          // shown on Home, in Chat and in the tab title
   yourName: 'Sam',                // used in the greeting
   tabs: ['home', 'chat', 'security', 'lists', 'settings'],            // the bar. Take one out to hide it; Home always stays
-  tiles: ['calendar', 'weather', 'lists', 'reminders', 'security'],   // the blocks on Home, in this order
+  tiles: ['calendar', 'weather', 'lists', 'reminders', 'security'],   // the blocks on Home, in this order. Extra ones: 'checks', 'adblock', 'gamemode'
   lists: [
     {id: 'shopping', name: 'Shopping'},
     {id: 'errands', name: 'Errands'}

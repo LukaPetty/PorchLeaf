@@ -1,10 +1,10 @@
 /* Talks to the home server in server/porchleaf.py. Only main.js uses this file; the pages never see addresses or tokens.
    The sign-in itself is a cookie that scripts can't read. */
 const WAIT = 8000, NO_ANSWER = 'No answer from your home server.';
-export class Problem extends Error { constructor(words, code, state) { super(words); this.code = code; this.state = state; } }
+export class Problem extends Error { constructor(words, code, state, now) { super(words); this.code = code; this.state = state; this.now = now; } }
 
-async function ask(path, body) {
-  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), WAIT);
+async function ask(path, body, wait = WAIT) {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), wait);
   try {
     let reply, answer;
     try {
@@ -12,7 +12,7 @@ async function ask(path, body) {
       answer = await reply.json();
     } catch { throw new Problem(NO_ANSWER, 'no-answer'); }
     if (reply.ok) return answer;
-    throw new Problem(answer?.error || NO_ANSWER, answer?.code || 'no-answer', answer?.state);
+    throw new Problem(answer?.error || NO_ANSWER, answer?.code || 'no-answer', answer?.state, answer?.now);
   } finally { clearTimeout(timer); }
 }
 const newOp = () => [...crypto.getRandomValues(new Uint8Array(16))].map(n => n.toString(16).padStart(2, '0')).join('');
@@ -40,6 +40,9 @@ export function homeSource(local, signedOut) {
     })
   };
 }
+
+/* The programs behind the extra blocks. A change can take a while, so it gets more time. */
+export const programs = {ask: () => ask('services'), change: (kind, what) => ask(kind, what, 15000)};
 
 export const household = {
   me: () => ask('me'), people: () => ask('people'),

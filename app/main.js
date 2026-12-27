@@ -11,7 +11,8 @@ import settings from './pages/settings.js';
 import chat from './pages/chat.js';
 import people from './pages/people.js';
 import door from './pages/door.js';
-import {homeSource, household} from './home-server.js';
+import {homeSource, household, programs} from './home-server.js';
+import {createServices, sampleServices} from './services.js';
 
 const main = document.querySelector('#page'), bar = document.querySelector('#bar'), storage = browserStorage();
 
@@ -44,7 +45,7 @@ const TABS = {home: ['Home', 'home'], chat: ['Chat', 'chat'], security: ['Securi
 const looks = createLooks(storage, config);
 const list = (value, allowed, fallback) => Array.isArray(value) ? value.filter((v, i) => allowed.includes(v) && value.indexOf(v) === i) : fallback;
 const tabs = [...new Set(['home', ...list(config.tabs, Object.keys(TABS), Object.keys(TABS))])];
-const tiles = list(config.tiles, ['calendar', 'weather', 'lists', 'reminders', 'security'], []);
+const tiles = list(config.tiles, ['calendar', 'weather', 'lists', 'reminders', 'security', 'checks', 'adblock', 'gamemode'], []);
 const names = (config.lists || []).filter(l => l && /^[\w-]{1,40}$/.test(l.id) && l.name);
 const cameras = (config.cameras || []).filter(c => c && typeof c.id === 'string' && c.name);
 
@@ -56,7 +57,8 @@ const has = page => page === 'people' ? !!person : page === 'home' || page === '
   : page === 'lists' ? names.length > 0 && tabs.includes('lists') : page === 'security' ? cameras.length > 0 && tabs.includes('security') : page === 'chat' ? tabs.includes('chat') && !chatAddress : page === 'style' && tabs.includes('settings');
 const wanted = () => { const page = location.hash.slice(1); return Object.hasOwn(PAGES, page) && has(page) ? page : 'home'; };
 
-const app = {config, storage, looks, tiles, chatAddress, has, handed: null,
+const services = server ? createServices(programs) : sampleServices(sample.checks);   // asked only while Home shows one of the extra blocks
+const app = {config, services, storage, looks, tiles, chatAddress, has, handed: null,
   names, cameras, person, household,
   async signOut() { try { await household.signOut(); location.reload(); } catch (error) { toast(error.message); } },
   /* Opens a page, and can hand it something: a question for Chat, an event for Security. */

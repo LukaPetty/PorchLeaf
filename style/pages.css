@@ -25,7 +25,7 @@ button:disabled{cursor:default;opacity:.45}.b.danger{background:#c23a24;color:#f
 .type form input:focus-visible{outline:0}.adding{padding:4px 6px 8px}.adding .tabs3{background:var(--soft2);padding:4px}.adding .tabs3 button{min-height:46px;font-size:16px}.fine{margin:6px 8px;color:var(--quiet);font-size:15px}.fine:empty{display:none}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.tile.wide{grid-column:1/-1}
 .tile{position:relative;min-height:176px;border-radius:34px;overflow:hidden;padding:15px 17px 16px;color:#17130a;background:color-mix(in oklab,var(--tint) var(--tint-by),var(--c));display:flex;flex-direction:column;justify-content:space-between;gap:6px}
-.tile[data-kind=calendar]{--c:#ff7d61}.tile[data-kind=weather]{--c:#8fd3ff}.tile[data-kind=lists]{--c:#ffd23f;justify-content:flex-start}.tile[data-kind=reminders]{--c:#a992ff}.tile[data-kind=security]{--c:#58b7ff}
+.tile[data-kind=calendar]{--c:#ff7d61}.tile[data-kind=weather]{--c:#8fd3ff}.tile[data-kind=lists]{--c:#ffd23f;justify-content:flex-start}.tile[data-kind=reminders]{--c:#a992ff}.tile[data-kind=security]{--c:#58b7ff}.tile[data-kind=checks]{--c:#88de90}.tile[data-kind=adblock]{--c:#ff9ccb}.tile[data-kind=gamemode]{--c:#5fdccb}
 .tile h2{font-size:18px;line-height:1.15;font-weight:700}.tile h2.title{font-size:clamp(23px,6.6vw,28px);line-height:1.02;font-weight:800;letter-spacing:-.015em}
 .hit{position:absolute;inset:0;z-index:1;width:100%;height:100%;border:0;background:none;border-radius:inherit;cursor:pointer}.tile :is(.b,.step,.tick,a.pill){z-index:2;position:relative}
 .tile :focus-visible{outline-offset:-5px}
@@ -48,6 +48,10 @@ button:disabled{cursor:default;opacity:.45}.b.danger{background:#c23a24;color:#f
 .camera-line{position:relative;z-index:2;pointer-events:none;align-self:flex-start;background:#17130a;color:#fff;padding:6px 14px;border-radius:16px;font-size:15px}
 @media(min-width:760px){.grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.tile{min-height:220px}.tile[data-kind=security]{min-height:400px}body[data-page=home] .type{max-width:760px;margin-inline:auto}}
 @media(max-width:380px){.tile{padding:13px 14px 14px}.n{font-size:46px}.home-head .house-leaf{width:96px;height:96px}}
+/* the extra blocks */
+.label{display:grid;gap:5px}.what{display:block;font-size:clamp(21px,6vw,26px);line-height:1.05;font-weight:800;letter-spacing:-.015em}
+.tile:is([data-kind=checks],[data-kind=adblock],[data-kind=gamemode]) .says{min-height:0;flex:1}.tile .b:disabled{opacity:1;background:#17130acc}
+.state{display:grid;gap:4px}.state p:empty{display:none}.state p{color:var(--quiet)}.sheet .row.start:not(:has(>:not([hidden]))){display:none}.sheet .row.start{margin-top:12px}.sheet .row.start .b{margin:0}
 /* lists */
 .tabs-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.tabs-row .b{margin:0;flex:none;padding:0 16px;font-size:16px}
 .slab .t:focus-visible,.slab .ck:focus-visible{outline-offset:-5px}

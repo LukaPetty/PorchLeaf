@@ -35,6 +35,12 @@ export default {
       {temp: 46, sky: 'part'}, {temp: 45, sky: 'clear'}, {temp: 44, sky: 'clear'}, {temp: 46, sky: 'clear'}
     ]
   },
+  /* For the extra block 'checks', if you turn it on. is: up, down, pending, care (maintenance), old or never. ago: seconds. */
+  checks: [
+    {name: 'Photo album', is: 'up', ago: 40},
+    {name: 'Recipe box', is: 'up', ago: 55},
+    {name: 'Music player', is: 'down', ago: 30}
+  ],
   /* camera: an id from config.js. kind: person, animal or package. */
   events: [
     {id: 'e1', camera: 'one', kind: 'person', time: '08:12', says: 'A person in a yellow coat opens the gate.'},

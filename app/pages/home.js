@@ -1,6 +1,7 @@
 import {h, icon, toast, slide, group, when as ruler} from '../controls.js';
 import {readItems, readWhen, startAt, dateOf, dayName, dayOf, clock, midnight, today} from '../read.js';
 import {typeBox, saving, sheet, round, choice, when, count, replay} from '../parts.js';
+import blocks from './blocks.js';
 import {houseLeaf, sky, skyName, scene} from '../drawings.js';
 
 const time = at => { const d = new Date(at); return clock(d.getHours() * 60 + d.getMinutes()); };
@@ -8,12 +9,14 @@ export default function (main, app) {
   const {store, looks, names, cameras, tiles, has, go} = app, redraw = [];
 
   /* ---------- Head: the logo, a greeting and the bell ---------- */
+  const EXTRA = tiles.filter(tile => ['checks', 'adblock', 'gamemode'].includes(tile)), {services} = app, fact = h('p', {class: 'fact'});
   const hello = h('h1', {tabindex: '-1'}), badge = h('span', {class: 'bell-count'}), logo = houseLeaf(); logo.classList.add('grow');
   const bell = round('bell', 'Alerts', openAlerts, 'bell'); bell.append(badge);
-  main.append(h('header', {class: 'head home-head'}, h('span', {class: 'logo'}, logo), h('div', {class: 'head-text'}, hello, h('p', {class: 'fact'}, store.shared ? 'Lists are shared, the rest is sample data' : 'Showing sample data')), bell));
+  main.append(h('header', {class: 'head home-head'}, h('span', {class: 'logo'}, logo), h('div', {class: 'head-text'}, hello, fact), bell));
   redraw.push(() => {
     const hour = today().getHours(), you = looks.you(), unread = store.alerts().filter(a => a.unread).length;
     hello.textContent = (hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening') + (you ? ', ' + you : '');
+    const real = [store.shared ? 'Lists are shared' : '', EXTRA.some(services.live) ? 'services are live' : ''].filter(Boolean).join(', '), says = real ? real + ', the rest is sample data' : 'Showing sample data'; if (fact.textContent !== says) fact.textContent = says;
     badge.hidden = !unread; badge.textContent = unread > 9 ? '9+' : unread; bell.setAttribute('aria-label', unread ? count(unread, 'new alert') : 'Alerts');
   });
   function openAlerts() {
@@ -71,6 +74,7 @@ export default function (main, app) {
   const grid = h('div', {class: 'grid'});
   const hit = (page, label, onclick) => page ? h('a', {class: 'hit', href: '#' + page, 'aria-label': label, draggable: 'false'}) : h('button', {class: 'hit', 'aria-label': label, onclick});
   const make = {
+    ...blocks(app, redraw),
     calendar() {
       let day = 0; const name = h('h2'), number = h('div', {class: 'n'}), first = h('strong'), more = h('span'), bars = h('span', {class: 'wk', 'aria-hidden': 'true'}, Array.from({length: 7}, () => h('i')));
       const step = h('button', {class: 'step', 'aria-label': 'Next day', onclick: () => { day = (day + 1) % 7; draw(); replay(number, 'flip'); }}, icon('fwd'));
@@ -143,7 +147,7 @@ export default function (main, app) {
   grid.append(...tiles.map(tile => make[tile]()).filter(Boolean)); main.append(grid);
 
   const draw = () => { for (const part of redraw) part(); };
-  draw(); const stop = store.watch(draw), timer = setInterval(draw, 30000), seen = () => { if (!document.hidden) draw(); };
+  draw(); const stops = [store.watch(draw), EXTRA.length ? services.watch(draw) : () => {}], timer = setInterval(draw, 30000), seen = () => { if (!document.hidden) draw(); };
   document.addEventListener('visibilitychange', seen);
-  return () => { stop(); clearInterval(timer); document.removeEventListener('visibilitychange', seen); };
+  return () => { for (const stop of stops) stop(); clearInterval(timer); document.removeEventListener('visibilitychange', seen); };
 }
