@@ -1,9 +1,9 @@
 """Small, optional links from the home server to programs you already run: Uptime Kuma, Pi-hole and llama-swap here, Frigate
-in cameras.py, and calendars and the weather in days.py.
+in cameras.py, calendars and the weather in days.py, and your AI in chat.py.
 
-Only these three files talk to them. The page gets a few checked words and numbers, never an address, a password or what a
+Only these four files talk to them. The page gets a few checked words and numbers, never an address, a password or what a
 program really answered. Everything they send is treated as text from a stranger. Nothing here runs a command."""
-import collections, configparser, contextlib, datetime, http.client, json, math, os, re, socket, ssl, threading, time
+import collections, configparser, contextlib, datetime, http.client, ipaddress, json, math, os, re, socket, ssl, threading, time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -56,7 +56,7 @@ def read_settings(path, project):
         if kind not in KINDS: raise Trouble('The settings file has a part this server doesn’t know. The parts are %s.' % ', '.join('[%s]' % one for one in KINDS))
         name, allowed = KINDS[kind]; values = dict(said[kind])
         if not {line for line in values if not (kind in LINES and line.startswith(LINES[kind]))} <= allowed: raise Trouble('[%s] has a line this server doesn’t know. It takes: %s.' % (kind, ', '.join(sorted(allowed))))
-        if kind in ('calendar', 'weather'): found[kind] = MAKE[kind](name, None, values); continue   # days.py checks these itself
+        if kind in ('calendar', 'weather', 'chat'): found[kind] = MAKE[kind](name, None, values); continue   # these check their own lines
         where = address(values.get('address', ''))
         if not where: raise Trouble('[%s] needs an address like http://127.0.0.1:8080, with nothing after it.' % kind)
         if kind == 'checks' and not re.fullmatch(r'[a-z0-9]+(-[a-z0-9]+)*', values.get('page', '')): raise Trouble('[checks] needs page = the last part of your status page’s address, in small letters.')
@@ -79,6 +79,34 @@ def home_clock(zone, back, on):
         while high - low > 1: middle = (low + high) // 2; low, high = (middle, high) if ahead(middle) == steps[-1][1] else (low, middle)
         steps.append([high * 1000, ahead(high)])
     return steps
+
+# ---------- Which addresses ----------
+def public(address):
+    """Is this address on the open internet? Addresses that carry another one inside count as that one."""
+    ip = ipaddress.ip_address(address.partition('%')[0])
+    if ip.version == 6:
+        inner = ip.ipv4_mapped or ip.sixtofour or (ip.teredo[1] if ip.teredo else None) or (ipaddress.ip_address(int(ip) & 0xffffffff) if ip in ipaddress.ip_network('64:ff9b::/96') else None)
+        if inner: ip = inner
+    return ip.is_global and not (ip.is_multicast or ip.is_reserved or ip.version == 6 and ip.is_site_local)
+def home(address):
+    """Is this address this computer or in the house? Tailscale's private addresses (100.64.0.0/10) count too."""
+    ip = ipaddress.ip_address(address.partition('%')[0]); ip = getattr(ip, 'ipv4_mapped', None) or ip
+    return any(ip.version == net.version and ip in net for net in HOME)
+HOME = [ipaddress.ip_network(net) for net in ('127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10', '::1/128', 'fc00::/7', 'fe80::/10')]
+def reach(host, port, left, allowed, why):
+    """Connects to an address that is allowed, and gives (the connection, the address). It checks the address itself and not only
+    the name, so a name can't point somewhere else a moment later."""
+    end, found = time.monotonic() + left, []
+    for family, kind, proto, _, where in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
+        if where not in [one[3] for one in found]: found.append((family, kind, proto, where))
+    may = [one for one in found if allowed(one[3][0])][:4]
+    if not may: raise Failed(why)
+    for at, (family, kind, proto, where) in enumerate(may):
+        wire = socket.socket(family, kind, proto)
+        try: wire.settimeout(max(.1, (end - time.monotonic()) / (len(may) - at))); wire.connect(where); return wire, where[0]
+        except OSError:
+            wire.close()
+            if at == len(may) - 1: raise
 
 # ---------- Asking one program ----------
 def plain(value, longest=80):
@@ -105,13 +133,13 @@ class Service:
         self.reading, self.read_at, self.why, self.failed_at, self.began = None, -math.inf, '', -math.inf, 0   # never
         self.say = lambda words: None
     @contextlib.contextmanager
-    def open(self, method, path, until, body=None, headers=None, lasts=None):
+    def open(self, method, path, until, body=None, headers=None, lasts=None, connect=None):
         """One request to exactly the address in the settings file. It follows no redirect, uses no proxy and ends at "until"."""
         left = min(lasts or ONE_ASK, until - time.monotonic())
         if left <= 0: raise Failed('slow')
         end = time.monotonic() + left; line = cut = None
         try:
-            line = self.line(left); wire = line.sock; self.met(wire)
+            line = (connect or self.line)(left); wire = line.sock; self.met(wire)
             def stop():
                 with contextlib.suppress(Exception): wire.shutdown(socket.SHUT_RDWR)   # also ends an answer that arrives one letter at a time
             cut = threading.Timer(max(0, end - time.monotonic()), stop); cut.daemon = True; cut.start()
@@ -329,7 +357,7 @@ def check(found, say):
     """Reads each program once and says in plain words what came back. It changes nothing."""
     fine = True
     for kind, one in found.items():
-        if kind in ('calendar', 'weather'): fine = one.check(say) and fine; one.close(); continue
+        if kind in ('calendar', 'weather', 'chat'): fine = one.check(say) and fine; one.close(); continue
         scheme, host, _ = one.where
         if (one.secret if kind != 'cameras' else one.user) and kind != 'checks' and scheme == 'http' and not (host == 'localhost' or host.startswith('127.') or host == '::1'): say('[%s] Note: over plain http, others on that network could read your password or key.' % kind)
         one.renew(time.monotonic() + ONE_JOB); now = one.shown()

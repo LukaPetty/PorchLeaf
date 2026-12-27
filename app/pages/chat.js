@@ -2,9 +2,11 @@ import {h, icon, toast} from '../controls.js';
 import {typeBox, round, saving} from '../parts.js';
 import {houseLeaf} from '../drawings.js';
 import {IDEAS, answer} from '../demo-chat.js';
+import talkPage from './talk.js';
 
 let talk = [];   // this visit only; nothing you type here is saved or sent
 export default function (main, app) {
+  if (app.brain) return talkPage(main, app);   // your own AI is connected
   const stays = app.store.shared ? 'Things you add to a list and reminders go to your home server. Nothing else you type leaves this page.' : 'Nothing you type leaves this page.';
   const {looks, has, handed} = app, name = looks.assistant(), you = looks.you(); let alive = true, busy = false;
   const top = h('header', {class: 'head chat-head'}, h('span', {class: 'badge small'}, houseLeaf()), h('div', {class: 'head-text'}, h('h1', {tabindex: '-1'}, 'Demo chat'), h('p', {class: 'fact'}, 'No AI is connected')), round('plus', 'Start over', () => { talk = []; draw(); box.field.focus(); }));

@@ -12,7 +12,7 @@ network and must stay off the public internet."""
 import argparse, collections, contextlib, getpass, hashlib, hmac, http.server, json, os, re, secrets, signal, socket, sqlite3, sys, threading, time, unicodedata
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
-import cameras, days, services
+import cameras, chat, days, services
 
 ROOT = Path(__file__).resolve().parent.parent
 HTML, JS, CSS, SVG, FONT, TEXT = 'text/html; charset=utf-8', 'text/javascript; charset=utf-8', 'text/css; charset=utf-8', 'image/svg+xml', 'font/woff2', 'text/plain; charset=utf-8'
@@ -20,14 +20,14 @@ HTML, JS, CSS, SVG, FONT, TEXT = 'text/html; charset=utf-8', 'text/javascript; c
 FILES = {'/': ('index.html', HTML), '/index.html': ('index.html', HTML), '/icon.svg': ('icon.svg', SVG), '/icon-phone.png': ('icon-phone.png', 'image/png'), '/fonts/gabarito.woff2': ('fonts/gabarito.woff2', FONT), '/fonts/OFL.txt': ('fonts/OFL.txt', TEXT)}
 FILES.update({'/' + name: (name, CSS) for name in ('style/base.css', 'style/controls.css', 'style/pages.css')})
 FILES.update({'/' + name: (name, JS) for name in ('config.js', 'sample-data.js', *('app/' + part + '.js' for part in (
-    'main', 'cameras', 'controls', 'day', 'days', 'demo-chat', 'drawings', 'home-server', 'looks', 'parts', 'read', 'services', 'store', 'pages/blocks', 'pages/chat', 'pages/door', 'pages/home', 'pages/lists', 'pages/live', 'pages/people', 'pages/reminders', 'pages/security', 'pages/settings')))})
+    'main', 'cameras', 'chat', 'controls', 'day', 'days', 'demo-chat', 'drawings', 'home-server', 'looks', 'parts', 'read', 'services', 'store', 'words', 'pages/blocks', 'pages/chat', 'pages/door', 'pages/home', 'pages/lists', 'pages/live', 'pages/people', 'pages/reminders', 'pages/security', 'pages/settings', 'pages/talk')))})
 MEMBERS_ONLY = {'/config.js', '/sample-data.js'}   # these can hold household names
 SWITCH = '/app/has-server.js'                      # tells the page that this server is here
 
 DAY = 86400
 INVITE_LASTS, IDLE_LASTS, SESSION_LASTS = DAY, 30 * DAY, 180 * DAY
 MAX_PEOPLE, MAX_INVITES, MAX_DEVICES, MAX_LISTS, MAX_ITEMS, MAX_ADD = 30, 10, 20, 50, 500, 25
-SMALL_BODY, BIG_BODY = 4096, 131072
+SMALL_BODY, CHAT_BODY, BIG_BODY = 4096, 65536, 131072
 PASSWORD_MIN, PASSWORD_MAX = 12, 200
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2 ** 17, 8, 1       # about 128 MB for a moment, each time a password is checked
 HASHES_AT_ONCE, HASH_WAIT = 2, 10
@@ -163,7 +163,7 @@ class Data:
                 if c.execute('PRAGMA application_id').fetchone()[0] != APPLICATION: raise Trouble('%s is not a PorchLeaf data file. Nothing was changed.' % self.path)
                 if c.execute('PRAGMA user_version').fetchone()[0] != VERSION: raise Trouble('The data was made by another version of PorchLeaf. Nothing was changed.')
                 if c.execute('PRAGMA quick_check').fetchone()[0] != 'ok': raise sqlite3.DatabaseError()
-                if create: c.executescript(CAMERA_TABLES)
+                if create: c.executescript(CAMERA_TABLES + chat.TABLES)
         except sqlite3.OperationalError as error: raise Trouble('The data at %s could not be opened: %s.' % (self.path, error)) from None
         except sqlite3.DatabaseError: raise Trouble('The data at %s is damaged. It was left as it is. Put a backup in its place.' % self.path) from None
         except OSError as error: raise Trouble('The data at %s could not be used: %s.' % (self.path, error.strerror)) from None
@@ -308,6 +308,8 @@ class House(Small):
         if address: self.origins = {address}; name = address[8:]; self.hosts = {name: address, **({} if ':' in name.rpartition(']')[2] else {name + ':443': address})}
         else: self.hosts = {name + ':%d' % self.server_port: 'http://%s:%d' % (name, self.server_port) for name in ('127.0.0.1', 'localhost')}
         prefix = '__Host-porchleaf' if self.secure else 'porchleaf'; self.session_cookie, self.known_cookie = prefix, prefix + '-known'
+        if 'chat' in self.programs: self.programs['chat'].data = data
+        with data.write() as c: chat.wake(c)
         with data.read() as c:
             if not c.execute('SELECT 1 FROM people').fetchone(): self.code = ''.join(secrets.choice('ABCDEFGHJKLMNPQRSTUVWXYZ23456789') for _ in range(12))
     def service_actions(self):
@@ -376,7 +378,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.only('Sec-Fetch-Site') not in ('', 'same-origin', 'none'): raise Refused(403, 'origin', 'Another website may not use this server.')
             if method == 'GET': return action(self, query)
             if self.only('Origin').lower() != origin: raise Refused(403, 'origin', 'Another website may not use this server.')
-            if path == '/api/change':
+            if limit > SMALL_BODY:
                 with self.server.data.read() as c: self.who(c)   # a stranger's big body is not even read
             return action(self, self.body(limit))
         if self.command == 'POST': raise Refused(404, 'missing', 'There is nothing here.')
@@ -431,7 +433,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with self.server.data.read() as c:
             try: row = self.who(c)
             except Refused: return 200, {'setup': False, 'person': None}
-        return 200, {'setup': False, 'person': {'id': row['id'], 'name': row['name'], 'owner': bool(row['owner'])}, **{kind: kind in self.server.programs for kind in ('cameras', 'calendar', 'weather')}}
+        return 200, {'setup': False, 'person': {'id': row['id'], 'name': row['name'], 'owner': bool(row['owner'])}, **{kind: kind in self.server.programs for kind in ('cameras', 'calendar', 'weather', 'chat')}}
     def first_owner(self, body):
         code, name, password = shape(body, 'code', 'name', 'password'); want = self.server.code
         if not want: raise Refused(409, 'ready', 'This server already has an owner. Sign in, or ask the owner for an invite.')
@@ -663,7 +665,73 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 c.execute('DELETE FROM people WHERE id=?', (which,))
             else:
                 for table in ('sessions', 'known'): c.execute('DELETE FROM %s WHERE person=?' % table, (which,))
+        if remove and 'chat' in self.server.programs: self.server.programs['chat'].stop('gone', lambda job: job.person == which)
         return 200, {}
+
+    # Chat. Every request looks for the chat among this person's own ones, the owner's requests too.
+    def ai(self):
+        one = self.server.programs.get('chat')
+        if not one:
+            with self.server.data.read() as c: self.who(c)   # a stranger isn't even told that
+            raise Refused(409, 'unset', 'No AI is set up on this server.')
+        return one
+    def own(self, c, which):
+        row = chat.own(c, self.who(c)['id'], match(r'[\w-]{1,40}', which))
+        if not row: raise Refused(404, 'missing', 'This chat is not here anymore.')
+        return row
+    def seen(self, c, row, live=None, since=0, size=0): one = self.ai(); return 200, chat.view(c, row, one.live() if live is None else live, one.words, since, size)
+    def chats(self, _):
+        with self.server.data.read() as c: return 200, {'chats': chat.every(c, self.who(c)['id']), 'cloud': self.ai().cloud()}
+    def chat_seen(self, query):
+        which, since, size = self.asked(query, id=r'[\w-]{1,40}', since='[0-9]{1,15}', size='[0-9]{1,7}'); live = self.ai().live()   # read before the data: an answer that ends right now is complete there
+        with self.server.data.read() as c: return self.seen(c, self.own(c, which), live, int(since), int(size))
+    def chat_ask(self, body):
+        op, which, words = shape(body, 'op', 'chat', 'text'); match(r'[\w-]{16,64}', op); words = text(words, chat.MAX_WORDS); one = self.ai()
+        if not words: raise bad('Type a message first.')
+        words = chat.letters(words)
+        with self.server.data.write() as c:
+            person = self.who(c)['id']; before = c.execute('SELECT chat FROM messages JOIN chats ON chats.id=messages.chat WHERE person=? AND op=?', (person, op)).fetchone()   # the same question, sent again because the answer got lost
+            if before: return self.seen(c, self.own(c, before['chat']))
+            row = which is not None and self.own(c, which); self.room(c, person, row)
+            if not row: row = chat.own(c, person, chat.fresh(c, person, services.plain(words, 60) or 'Chat', int(time.time())))
+            chat.add(c, row['id'], 'you', words, op=op); return self.write(c, person, row)
+    def chat_again(self, body):
+        which, message = shape(body, 'chat', 'message'); whole(message, 0, 2 ** 53)
+        with self.server.data.write() as c:
+            row = self.own(c, which); last = c.execute('SELECT * FROM messages WHERE chat=? ORDER BY id DESC LIMIT 1', (row['id'],)).fetchone()
+            if not last or last['id'] != message or last['who'] != 'ai': raise Refused(409, 'changed', 'This chat went on in the meantime.')
+            self.room(c, row['person'], None); c.execute('DELETE FROM messages WHERE id=?', (message,)); return self.write(c, row['person'], row)
+    def room(self, c, person, row):
+        """May this person ask something now? Checked in the same step as the saving, so nobody slips through."""
+        one = self.ai(); going = c.execute("SELECT messages.id, person FROM messages JOIN chats ON chats.id=messages.chat WHERE state='going'").fetchall(); live = one.live()
+        for r in going:
+            if r['id'] not in live: c.execute("UPDATE messages SET state='cut' WHERE id=?", (r['id'],))   # its end could not be saved
+        if any(r['person'] == person and r['id'] in live for r in going): raise Refused(409, 'writing', 'Your last answer is still being written. Wait for it, or stop it.')
+        if sum(r['id'] in live for r in going) >= chat.MAX_ANSWERS: raise Refused(429, 'busy', 'The AI is busy with other people’s questions. Try again in a moment.')
+        if row is not None:
+            if row and c.execute('SELECT count(*) FROM messages WHERE chat=?', (row['id'],)).fetchone()[0] + 2 > chat.MAX_MESSAGES: raise Refused(409, 'full', 'This chat is full. Start a new one.')
+            if not row and c.execute('SELECT count(*) FROM chats WHERE person=?', (person,)).fetchone()[0] >= chat.MAX_CHATS: raise Refused(409, 'full', 'You have %d chats, and that is the most. Delete some first.' % chat.MAX_CHATS)
+        if c.execute('SELECT coalesce(sum(length(text)), 0) FROM messages JOIN chats ON chats.id=messages.chat WHERE person=?', (person,)).fetchone()[0] > chat.STORED_MOST: raise Refused(409, 'full', 'Your chats take up too much room. Delete some first.')
+    def write(self, c, person, row):
+        one = self.ai()
+        try:
+            before, left_out = one.fitting(chat.talk(c, row['id'])); message = chat.add(c, row['id'], 'ai', '', 'going', left_out); c.execute('UPDATE chats SET changed=? WHERE id=?', (int(time.time()), row['id']))
+            one.begin(chat.Job(person, row['id'], message), before)   # it can save only after this step is saved
+        except services.Failed as error: raise Refused(413 if error.why == 'too-long' else 503, error.why, one.words(error.why)) from None
+        return self.seen(c, row)
+    def chat_stop(self, body):
+        which = shape(body, 'chat')[0]; one = self.ai()
+        with self.server.data.read() as c: row = self.own(c, which)
+        one.stop('stopped', lambda job: job.chat == row['id'])
+        with self.server.data.read() as c: return self.seen(c, self.own(c, which))
+    def chat_remove(self, body):
+        which = shape(body, 'chat')[0]; one = self.ai()
+        with self.server.data.write() as c: row = self.own(c, which); c.execute('DELETE FROM chats WHERE id=?', (row['id'],))
+        one.stop('gone', lambda job: job.chat == row['id']); return 200, {}
+    def chat_clear(self, body):
+        shape(body); one = self.ai()
+        with self.server.data.write() as c: person = self.who(c)['id']; c.execute('DELETE FROM chats WHERE person=?', (person,))
+        one.stop('gone', lambda job: job.person == person); return 200, {}
 class Play:
     """One clip on its way to one person. It stops within a second when the camera becomes private or the person is signed out."""
     def __init__(self, handler, which, person):
@@ -687,10 +755,11 @@ class Play:
         with self.house.open_lock:
             if self.person: self.house.plays[self.person] -= 1; self.person = None; self.house.plays += collections.Counter()   # forgets the zeros
 def INVITE_OVER(): return Refused(403, 'invite', 'This invite was already used or is too old. Ask the owner for a new one.')
-ACTIONS = {'/api/me': ('GET', 0, Handler.me), '/api/state': ('GET', 0, Handler.state), '/api/people': ('GET', 0, Handler.people), '/api/services': ('GET', 0, Handler.services), '/api/cameras': ('GET', 0, Handler.cameras), '/api/calendar': ('GET', 0, Handler.calendar), '/api/weather': ('GET', 0, Handler.weather),
+ACTIONS = {'/api/me': ('GET', 0, Handler.me), '/api/state': ('GET', 0, Handler.state), '/api/people': ('GET', 0, Handler.people), '/api/services': ('GET', 0, Handler.services), '/api/cameras': ('GET', 0, Handler.cameras), '/api/calendar': ('GET', 0, Handler.calendar), '/api/weather': ('GET', 0, Handler.weather), '/api/chats': ('GET', 0, Handler.chats), '/api/chat': ('GET', 0, Handler.chat_seen), '/api/chat/ask': ('POST', CHAT_BODY, Handler.chat_ask),
     '/api/cameras/picture': ('GET', 0, Handler.camera_picture), '/api/cameras/event': ('GET', 0, Handler.event_picture), '/api/cameras/clip': ('GET', 0, Handler.clip), '/api/change': ('POST', BIG_BODY, Handler.change),
     **{'/api/' + path: ('POST', SMALL_BODY, action) for path, action in {'setup': Handler.first_owner, 'join': Handler.join, 'signin': Handler.signin, 'signout': Handler.signout, 'password': Handler.password, 'device/signout': Handler.device_out,
-        'invite': Handler.invite, 'invite/cancel': Handler.invite_cancel, 'person/signout': Handler.person_out, 'person/remove': Handler.person_remove, 'adblock': Handler.adblock, 'gamemode': Handler.gamemode, 'cameras/change': Handler.cameras_change}.items()}}
+        'invite': Handler.invite, 'invite/cancel': Handler.invite_cancel, 'person/signout': Handler.person_out, 'person/remove': Handler.person_remove, 'adblock': Handler.adblock, 'gamemode': Handler.gamemode, 'cameras/change': Handler.cameras_change,
+        'chat/again': Handler.chat_again, 'chat/stop': Handler.chat_stop, 'chat/remove': Handler.chat_remove, 'chat/clear': Handler.chat_clear}.items()}}
 
 # ---------- The list for TwoKnock ----------
 class Feed(Small):
@@ -725,14 +794,15 @@ def backup(data, target):
     try:
         with contextlib.closing(data.connect()) as source, contextlib.closing(sqlite3.connect(str(target), isolation_level=None)) as copy:
             source.backup(copy)
-            for table in ('sessions', 'known', 'invites', 'finished'): copy.execute('DELETE FROM ' + table)   # so a stolen or restored copy signs nobody in
+            there = {r[0] for r in copy.execute('SELECT name FROM sqlite_master')}
+            for table in ('sessions', 'known', 'invites', 'finished', 'messages', 'chats'): copy.execute('DELETE FROM ' + table) if table in there else None   # so a stolen or restored copy signs nobody in. Chats are private, and a deleted one shouldn't live on in a backup
             copy.execute('VACUUM')
             if copy.execute('PRAGMA integrity_check').fetchone()[0] != 'ok': raise sqlite3.DatabaseError('the copy is damaged')
     except BaseException as error:
         with contextlib.suppress(OSError): target.unlink()
         if isinstance(error, sqlite3.Error): raise Trouble('No backup was made: %s.' % error) from None
         raise
-    print('Saved to %s. It holds your lists, reminders, names, scrambled passwords and which cameras are private, so keep it private.' % target)
+    print('Saved to %s. It holds your lists, reminders, names, scrambled passwords and which cameras are private, so keep it private. Chats with the AI aren’t in it.' % target)
 def reset_password(data, name):
     with data.read() as c: people = c.execute('SELECT * FROM people ORDER BY created').fetchall()
     row = next((r for r in people if name and r['key'] == name_key(person_name(name))), None)

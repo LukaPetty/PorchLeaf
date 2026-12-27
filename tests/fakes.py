@@ -1,4 +1,4 @@
-"""Stand-ins for Uptime Kuma, Pi-hole, llama-swap, Frigate, a calendar provider and Open-Meteo, for the tests. They answer like the real ones and can be told to misbehave."""
+"""Stand-ins for Uptime Kuma, Pi-hole, llama-swap, Frigate, a calendar provider, Open-Meteo and an AI, for the tests. They answer like the real ones and can be told to misbehave."""
 import http.server, json, re, threading, time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -111,3 +111,32 @@ class Sky(Fake):
             'hourly': {'time': hours, 'temperature_2m': [round(self.temp - abs(n - first) * .7, 1) for n in range(48)], 'precipitation_probability': [40 if n - first in (4, 5, 6) else 0 for n in range(48)], 'weather_code': [self.codes[(n - first) % 12] for n in range(48)], 'is_day': [int(n - first < 5) for n in range(48)]},
             'daily': {'time': [int(midnight), int(midnight + 86400)], 'temperature_2m_max': [14.6, 15.0], 'temperature_2m_min': [3.4, 4.0], 'precipitation_probability_max': [40, 10]}}
     def answer(self, h): h.send(200, self.said())
+def said(text='', finish=None, **more): return {'id': 'x', 'object': 'chat.completion.chunk', 'model': 'hidden-model', 'choices': [{'index': 0, 'delta': {**({'content': text} if text else {}), **more}, 'finish_reason': finish}]}
+def line(what): return b'data: ' + (what if isinstance(what, bytes) else json.dumps(what).encode()) + b'\n\n'
+class Brain(Fake):
+    """Answers like llama.cpp, Ollama or LM Studio, without any model. "plan" is what it sends: words, whole pieces, raw bytes, or seconds to wait."""
+    key, models = '', ['pretend-model:latest', 'other-model']
+    def __init__(self): super().__init__(); self.plan, self.hung_up, self.wants, self.end = ['Hello', ' there', '.'], threading.Event(), [], True
+    def answer(self, h):
+        if self.key and h.headers.get('Authorization') != 'Bearer ' + self.key: return h.send(401, {'error': {'message': 'Invalid API Key: hidden', 'type': 'authentication_error', 'code': 401}})
+        if h.path == '/v1/models': return h.send(200, {'object': 'list', 'data': [{'id': one, 'object': 'model'} for one in self.models]})
+        if h.path != '/v1/chat/completions': return h.send(404, {'error': 'hidden'})
+        self.wants.append(h.said); self.stream(h, self.plan(h.said) if callable(self.plan) else self.plan)
+    def stream(self, h, plan):
+        h.send_response(200); h.send_header('Content-Type', 'text/event-stream'); h.end_headers()
+        try:
+            h.wfile.write(line(said(role='assistant')))
+            for one in plan:
+                if isinstance(one, (int, float)): self.wait(h, one); continue
+                h.wfile.write(one if isinstance(one, bytes) else line(one if isinstance(one, dict) else said(one))); h.wfile.flush()
+            if self.end: h.wfile.write(line(said(finish='stop')) + line(b'[DONE]'))
+        except OSError: self.hung_up.set()
+    def wait(self, h, seconds):
+        """Waits, and notices when the other side hangs up, like the real programs do."""
+        h.connection.settimeout(seconds)
+        try:
+            if not h.connection.recv(1): self.hung_up.set(); raise ConnectionError()
+        except TimeoutError: h.connection.settimeout(None)
+        except OSError as error:
+            if 'timed out' in str(error): h.connection.settimeout(None)
+            else: raise

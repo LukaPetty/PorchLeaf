@@ -9,7 +9,7 @@ export default function (main, {household, person}) {
   const row = (title, small, ...end) => h('div', {class: 'result person'}, h('span', {}, h('strong', {}, title), h('small', {}, small)), ...end);
 
   function about(p) {
-    const box = sheet(p.name, h('p', {class: 'lead'}, 'Removing ' + p.name + ' ends the sign-in on all their devices right away. The shared lists and reminders stay.'),
+    const box = sheet(p.name, h('p', {class: 'lead'}, 'Removing ' + p.name + ' ends the sign-in on all their devices right away. The shared lists and reminders stay.' + (person.chat ? ' Removing also deletes their chats with the AI.' : '')),
       h('div', {class: 'row start'}, sure('Sign out their devices', 'Sign out everywhere?', '', async () => { box.close(); await run(() => household.signOutPerson(p.id), p.name + ' is signed out everywhere'); }),
         sure('Remove ' + p.name, 'Remove for good?', 'danger', async () => { box.close(); await run(() => household.removePerson(p.id), p.name + ' was removed'); })));
   }

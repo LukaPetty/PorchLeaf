@@ -4,7 +4,7 @@ import {houseLeaf} from '../drawings.js';
 import {THEMES, COLORS, inkOn} from '../looks.js';
 import {forget} from '../store.js';
 
-export default function (main, {store, storage, looks, config, person, signOut}) {
+export default function (main, {store, storage, looks, config, person, brain, signOut}) {
   const top = head('Settings'); let part = 'bar';
   const change = (fields, words) => {
     const before = {...looks.get()};
@@ -36,7 +36,7 @@ export default function (main, {store, storage, looks, config, person, signOut})
   main.append(top.el, ...account, over('Colors'), h('section', {class: 'colors'}, h('div', {class: 'show', 'aria-hidden': 'true'}, houseLeaf(), name), parts, dots, h('div', {class: 'row'}, note, reset)),
     over('Look'), mode, h('h3', {}, 'Dark themes'), dark, h('h3', {}, 'Light themes'), light, over('Corners'), corners,
     over('Names'), h('section', {class: 'card names'}, fields.map(f => f.el)),
-    over('Your data'), h('section', {class: 'card'}, h('p', {}, person ? 'Lists and reminders are on your home server and shared with everyone who can sign in. ' + (storage.keeps ? 'Looks, names, alerts you have read and the sample mode stay on this device.' : 'This browser doesn’t allow saving, so your looks last until you close the page.') : storage.keeps ? 'Lists, reminders and looks are saved in this browser only. Clearing the browser’s data removes them.' : 'This browser doesn’t allow saving, so your changes last until you close the page.'), h('button', {class: 'b', onclick: startOver}, 'Start over')));
+    over('Your data'), h('section', {class: 'card'}, h('p', {}, person ? 'Lists and reminders are on your home server and shared with everyone who can sign in. ' + (brain ? 'Your chats with the AI are there too, and only you see them here. ' : '') + (storage.keeps ? 'Looks, names, alerts you have read and the sample mode stay on this device.' : 'This browser doesn’t allow saving, so your looks last until you close the page.') : storage.keeps ? 'Lists, reminders and looks are saved in this browser only. Clearing the browser’s data removes them.' : 'This browser doesn’t allow saving, so your changes last until you close the page.'), h('button', {class: 'b', onclick: startOver}, 'Start over')));
   group(parts); group(mode); group(corners);
   function draw() {
     const now = looks.get(); top.say(storage.keeps ? 'Saved ' + (person ? 'on this device' : 'in this browser') : 'Not saved'); name.textContent = looks.assistant();

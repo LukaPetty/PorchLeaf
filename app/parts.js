@@ -20,14 +20,16 @@ export async function saving(work, words) {
     return true;
   } catch (error) { toast(error.message || 'That did not work.'); return false; }
 }
-/* The one text box at the top of a page. */
-export function typeBox({label, hint, button, glyph = 'plus', max = 1500, submit, input, before}) {
-  const field = h('input', {type: 'text', 'aria-label': label, placeholder: hint || label, autocomplete: 'off', enterkeyhint: 'done', maxlength: String(max)});
+/* The one text box at the top of a page. With "lines" it takes several: it grows along, Enter sends, and Shift and Enter begin a new line. */
+export function typeBox({label, hint, button, glyph = 'plus', max = 1500, submit, input, before, lines = false}) {
+  const field = h(lines ? 'textarea' : 'input', {...(lines ? {rows: '1'} : {type: 'text'}), 'aria-label': label, placeholder: hint || label, autocomplete: 'off', enterkeyhint: lines ? 'send' : 'done', maxlength: String(max)});
   const send = h('button', {class: 'b r c', type: 'submit', 'aria-label': button, title: button}, icon(glyph)); send.type = 'submit';
   const form = h('form', {}, before, field, send), inside = h('div'), fold = h('div', {class: 'fold'}, inside), el = h('div', {class: 'type'}, form, fold);
   form.addEventListener('submit', e => { e.preventDefault(); submit(); });
-  field.addEventListener('input', () => input?.());
-  return {el, field, send, inside, open: on => fold.classList.toggle('open', on), clear() { field.value = ''; el.classList.remove('has'); fold.classList.remove('open'); }};
+  const fit = () => { if (lines) { field.style.height = 'auto'; field.style.height = Math.min(172, field.scrollHeight) + 'px'; el.classList.toggle('has', !!field.value.trim()); } };
+  field.addEventListener('input', () => { fit(); input?.(); });
+  if (lines) field.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); submit(); } });   // while someone picks a Japanese or Chinese word, Enter only picks it
+  return {el, field, send, inside, open: on => fold.classList.toggle('open', on), set(words) { field.value = words; fit(); }, clear() { field.value = ''; fit(); el.classList.remove('has'); fold.classList.remove('open'); }};
 }
 /* A sheet: a dialog with a name and a close button. It removes itself when closed. */
 export function sheet(title, ...body) {

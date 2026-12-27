@@ -2,7 +2,7 @@
 
 The open version of the dashboard from my home AI.
 
-**A colorful home page for your household, made to be changed. Link your own AI chat if you have one.**
+**A colorful home page for your household, made to be changed. Connect the AI you run at home if you have one.**
 
 This is the look of [Myka](https://github.com/LukaPetty/myka), the private AI I built for my household, as a small project you can run yourself. It has six pages: Home, Chat, Security, Lists, Reminders and Settings. It works on a phone and on a computer.
 
@@ -12,7 +12,7 @@ It's a starter. Until you connect something, everything it shows is made up.
 >
 > - **It starts with sample data.** The calendar, the weather, the alerts and the events are invented until you connect real ones. Home says which parts are real.
 > - **Security isn't a security system.** The cameras are drawings, until you [connect Frigate](#real-cameras). Even then it only shows what Frigate saw, and it can miss things.
-> - **There is no AI in it.** Chat is a demo with a few fixed answers, unless you link your own chat page.
+> - **It doesn't come with an AI.** Chat is a demo with a few fixed answers, until you [connect a model you run yourself](#real-ai-chat) or link your own chat page.
 > - **Keep it off the public internet**, with or without the home server below. This is a personal project, and no outside expert has checked its security.
 > - **Without the home server there is no sign-in.** Anyone who can open the page can use it.
 > - Reminders show up on the page. They don't send anything to your phone.
@@ -53,7 +53,7 @@ An optional small server adds a sign-in, and lists and reminders that everyone i
 
 A change shows up on the other phones within about 5 seconds. If two people change the same thing, the second one is told and chooses which version to keep. Without a connection nothing is saved, and the page says so.
 
-Shared: lists and reminders. Everything else is still sample data, except the [extra blocks](#extra-blocks), the [cameras](#real-cameras) and the [calendar and weather](#real-calendar-and-weather) you connect. Looks and read alerts stay on each device.
+Shared: lists and reminders. Everything else is still sample data, except the [extra blocks](#extra-blocks), the [cameras](#real-cameras), the [calendar and weather](#real-calendar-and-weather) and the [AI chat](#real-ai-chat) you connect. Chats are private to each person. Looks and read alerts stay on each device.
 
 ### Use it on your phones
 
@@ -71,18 +71,18 @@ I tried this once with Tailscale Serve and one iPhone, in Safari and as a Home S
 - **Make one:** `python3 server/porchleaf.py backup ~/porchleaf-backup.db`. It works while the server runs, and never replaces an older file.
 - **Put one back:** stop the server, copy the backup over the data file, and start it again. The terminal shows where the data file is. Everyone signs in again, and anyone you removed after the backup is back, so check People.
 
-A backup holds your lists, names, scrambled passwords, and which cameras are muted or private. Keep it private. After you put one back, check the private cameras: they are as they were on the day of the backup. The settings file `services.ini` isn't in it.
+A backup holds your lists, names, scrambled passwords, and which cameras are muted or private. Keep it private. After you put one back, check the private cameras: they are as they were on the day of the backup. The settings file `services.ini` and the chats with your AI aren't in it.
 
 ### Forgotten password
 
 - **The owner, or anyone:** on the server's computer, run `python3 server/porchleaf.py reset-password "Sam"`. That person is signed out everywhere.
-- **Someone else, without the terminal:** the owner removes them and sends a new invite. The shared lists stay.
+- **Someone else, without the terminal:** the owner removes them and sends a new invite. The shared lists stay, but their chats with the AI are deleted.
 
 ### What protects it
 
 Passwords need 12 characters and are stored with scrypt. Sign-in cookies can't be read by scripts, and only fingerprints of them are stored. Guessing gets slower and slower, for five minutes at most each time. Someone who keeps guessing can make a new device wait, but not one that has signed in before. Sign-ins end after 30 days without use, or after 180 days.
 
-It uses Python's built-in web server, which isn't made for the open internet. Everyone you invite can see and change every shared list.
+It uses Python's built-in web server, which isn't made for the open internet. Everyone you invite can see and change every shared list, but not each other's chats.
 
 ## Extra blocks
 
@@ -201,7 +201,7 @@ A change takes up to about 10 seconds to reach TwoKnock. If PorchLeaf is off, Tw
 
 Home can show your real calendars and the real weather. Both are off until you set them up, and both need the home server.
 
-**This is PorchLeaf's first contact with the internet.** Everything else stays between your devices, the home server and the programs you connect. Here the home server fetches something from outside:
+**This is the only part of PorchLeaf that goes to the internet.** Everything else stays between your devices, the home server and the programs you connect. Here the home server fetches something from outside:
 
 | | Who it asks | What they see | How often |
 | --- | --- | --- | --- |
@@ -259,6 +259,63 @@ The weather comes from [Open-Meteo.com](https://open-meteo.com/) under [CC BY 4.
 - At most 10 calendars of 10 MB each, and 300 events. The page says so if there are more.
 - The links and the location are only in `services.ini`. They aren't in the page, the terminal's messages or a backup. The one exception is `check`, which shows you the rounded location it asked about.
 
+## Real AI chat
+
+The Chat page can talk to an AI model that runs on a computer in your home. It is off until you set it up, and it needs the home server.
+
+You need a program that runs the model and speaks the OpenAI-style language. The steps below are for [llama.cpp](https://github.com/ggml-org/llama.cpp), [Ollama](https://ollama.com) and [LM Studio](https://lmstudio.ai). PorchLeaf doesn't come with a model and never downloads one.
+
+### Connect your AI
+
+1. Start the program and find the model's name:
+
+   - **llama.cpp:** `llama-server -m your-model.gguf -c 8192 --alias my-model --port 8090`. The name is what you put after `--alias`, and the address is then `http://127.0.0.1:8090`.
+   - **Ollama:** it usually runs in the background already, on port 11434. `ollama list` shows the names. How much a chat can hold depends on your graphics card. To set it, start Ollama with `OLLAMA_CONTEXT_LENGTH=8192`.
+   - **LM Studio:** switch the server on in the **Developer** tab, or run `lms server start`. It uses port 1234. If you load a model yourself, you can choose its context length there.
+
+2. Add this to `services.ini`, the same private file as for the [extra blocks](#connect-them):
+
+   ```ini
+   [chat]
+   address = http://127.0.0.1:11434
+   model = the-name-of-your-model
+   context = 8192
+   ```
+
+3. Run `python3 server/porchleaf.py check`. It only asks which models there are, so no model has to load or write anything. It also catches a wrong name, which matters with llama.cpp: that one answers with the model it has loaded, whatever name you ask for.
+4. Restart the server.
+
+`context` is how much the model can hold, in tokens. Use the same number as in your program. Without the line, PorchLeaf goes by 4096. These lines are optional:
+
+| Line | What it does |
+| --- | --- |
+| `key = ...` | The key, if your program asks for one |
+| `answer = 1000` | The longest answer, in tokens. Without it, your program decides |
+| `instructions = Keep it short.` | Replaces the short text the model gets before every chat. `none` sends nothing |
+| `fingerprint = ...` | For https with a certificate the program made itself. `check` shows it |
+
+The address can only be this computer or a private address at home, a private VPN such as Tailscale included. If the AI runs on another computer, others on that network could read the chats over plain http. Use https, a private VPN, or a key at least: without one, anyone on your network can use the model.
+
+### Who can read the chats
+
+- **On the page, only you see your chats.** The owner can't open them there either.
+- **Whoever runs the home server could still read the file**, and so could someone who gets hold of that computer. The chats aren't scrambled in it.
+- The program that runs the model sees every message, and may keep its own log.
+- **Some programs can pass questions on to a cloud model.** Ollama can, if you signed in to it and use a model whose name ends in `cloud`. The page then warns you, but PorchLeaf can only go by the name. To rule it out, turn off the cloud in Ollama, as [its help](https://docs.ollama.com/faq) explains.
+- Deleting a chat removes it from the data file. Removing a person deletes all their chats.
+- **Chats aren't in a backup.** They are private, and a deleted chat shouldn't live on in one. So if the data file is lost, the chats are lost too.
+
+### Good to know
+
+- **The AI can be wrong, and sound sure.** Don't rely on it for health, money or safety.
+- It gets the messages of the open chat and nothing else. It doesn't see your lists, reminders, calendar or cameras, can't go online through PorchLeaf, and can't change anything.
+- The home server keeps the answer while it grows. You can lock your phone, reload, or look on another device. **Stop** also ends the work of the AI.
+- When a chat gets long, the oldest messages are no longer sent, and the page says so. The count is a careful guess. If `context` here is higher than what your program really uses, llama.cpp refuses with an error, and Ollama leaves out older messages without a word. If a single message is longer than what Ollama really uses, its answer is empty.
+- "Thinking" shows while a model thinks first. What it thinks isn't shown or kept. In LM Studio, turn on the setting that separates `reasoning_content` if thinking shows up in an answer.
+- Links and pictures in an answer are shown as plain text. Nothing in it is loaded.
+- One answer at a time for each person, and three for the household. An answer ends after 20 minutes or 60,000 letters. A message can have 8,000 letters, a chat 200 messages, and a person 100 chats.
+- If the server stops in the middle, the half answer stays and is marked as cut off.
+
 ## Make it yours
 
 | To change | Do this |
@@ -268,7 +325,8 @@ The weather comes from [Open-Meteo.com](https://open-meteo.com/) under [CC BY 4.
 | Service checks, ad blocking, Game Mode | See [Extra blocks](#extra-blocks) |
 | Real cameras | See [Real cameras](#real-cameras) |
 | Real calendar and weather | See [Real calendar and weather](#real-calendar-and-weather) |
-| Your own chat page | Put its address in `chatAddress` in `config.js`. The Chat tab then opens it |
+| Real AI chat | See [Real AI chat](#real-ai-chat) |
+| Your own chat page | Put its address in `chatAddress` in `config.js`. The Chat tab then opens it, also if you connected an AI |
 | The made-up data | Edit `sample-data.js`, then use **Start over** in Settings |
 | The logo | Edit `houseLeaf` in `app/drawings.js`, `icon.svg`, and `icon-phone.png` for the iPhone Home Screen |
 | Where data comes from | See below |
@@ -289,17 +347,18 @@ More extra blocks, if people ask for them. That's a plan, not a promise.
 
 ## Tests
 
-- `node --test tests/*.test.js` checks how typed text is read, how data is kept, and what the calendar and the weather say. It needs Node 22 or newer.
+- `node --test tests/*.test.js` checks how typed text is read, how data is kept, what the calendar and the weather say, and how an AI's answer is followed and drawn. It needs Node 22 or newer.
 - `python3 tests/browser.py` uses every page in a real browser. It needs Playwright for Python.
 - `python3 tests/server_test.py` checks the home server, also as a stranger and with broken requests.
 - `python3 tests/home_browser.py` lets two invented people use the home server at once. It needs Playwright and `openssl`.
 - `python3 tests/services_test.py` and `python3 tests/blocks_browser.py` check the extra blocks, with stand-ins for the three programs that also misbehave.
 - `python3 tests/cameras_test.py` and `python3 tests/cameras_browser.py` do the same for the camera page, with a stand-in for Frigate and a drawn test picture.
 - `python3 tests/ics_test.py` checks how calendar files are read, also broken and hostile ones. `python3 tests/days_test.py` and `python3 tests/days_browser.py` check the calendar and the weather, with stand-ins for both services that also misbehave.
+- `python3 tests/chat_test.py` and `python3 tests/chat_browser.py` check the AI chat, with a pretend AI that also misbehaves and two invented people who try to reach each other's chats. No model is needed.
 
 I ran the browser tests with the Chromium and WebKit engines (the ones behind Chrome and Safari) at phone, small phone and computer sizes, in light and dark.
 
-I also tried it with the home server on one real iPhone, for one short test. That was before the extra blocks, the camera page and the real calendar and weather, so those haven't been on a real phone yet.
+I also tried it with the home server on one real iPhone, for one short test. That was before the extra blocks, the camera page, the real calendar and weather and the AI chat, so those haven't been on a real phone yet.
 
 The extra blocks were tested against fresh copies of the real programs on Linux. Game Mode ran with a tiny stand-in program instead of an AI model, so I haven't seen it free a real graphics card yet.
 
@@ -307,7 +366,9 @@ The camera page was tested against a fresh copy of Frigate 0.18.4 that watched a
 
 I compared the calendar reader with two well-known Python libraries (icalendar and recurring-ical-events) on more than 50,000 made-up calendars. The start times were the same, except that the libraries skipped some extra dates on a day that also had a removed or moved event. End times differed only for some events across a clock change. The weather was tried with the real Open-Meteo, for one big city. **It hasn't read a real Google, iCloud or Outlook calendar yet.** The steps above come from their help pages.
 
-Not tested yet: other versions of these programs, H.265 recordings, clips over a slow connection, Pi-hole over https, Android phones, Firefox, starting it or the home server on Windows or a Mac, Caddy, weeks of daily use, and screen readers.
+The AI chat was tested with a pretend AI, built after the documentation of llama.cpp, Ollama and LM Studio. It was also tried briefly on Linux with the real llama.cpp (1.2.0-dev) and Ollama 0.40.26, and two very small models (SmolLM2 360M and Qwen3 0.6B). **It hasn't been tried with LM Studio, a bigger model or a real phone yet.** LM Studio's pages don't say what it does with a chat that is too long.
+
+Not tested yet: LM Studio, bigger AI models, other versions of these programs, H.265 recordings, clips over a slow connection, Pi-hole over https, Android phones, Firefox, starting it or the home server on Windows or a Mac, Caddy, weeks of daily use, and screen readers.
 
 ## License
 

@@ -106,7 +106,7 @@ class Away(Days):
         real, met = socket.socket.connect, []
         def look(host, port, *a, **k): return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (address, port)) for address in (names[host]() if callable(names[host]) else names[host])]
         def connect(wire, where): met.append(where[0]); return real(wire, self.shelf.where[1:] if where[0] in {a for n in names.values() if not callable(n) for a in n} | {'8.8.8.8', '127.0.0.1', '10.0.0.5'} and where[1] != self.house.server_port else where)
-        for p in (mock.patch.object(days.socket, 'getaddrinfo', look), mock.patch.object(socket.socket, 'connect', connect)): p.start(); self.addCleanup(p.stop)
+        for p in (mock.patch.object(services.socket, 'getaddrinfo', look), mock.patch.object(socket.socket, 'connect', connect)): p.start(); self.addCleanup(p.stop)
         return met
     def fetch(self, address, hops=3):
         one = days.Link('Family', days.link(address), types.SimpleNamespace(zone=None))
@@ -118,7 +118,7 @@ class Away(Days):
             def wrap_socket(self, wire, **k): wire.do_handshake = lambda: None; return wire
         class Wire(socket.socket):
             def do_handshake(self): pass
-        p = mock.patch.object(days.Web, 'trust', lambda one: Same()); p.start(); self.addCleanup(p.stop); p = mock.patch.object(days.socket, 'socket', Wire); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(days.Web, 'trust', lambda one: Same()); p.start(); self.addCleanup(p.stop); p = mock.patch.object(services.socket, 'socket', Wire); p.start(); self.addCleanup(p.stop)
     def test_http_only_at_home(self):
         met = self.pretend({'cal.example': ['8.8.8.8'], 'nas.lan': ['10.0.0.5'], 'both.example': ['8.8.8.8', '10.0.0.5']}); self.shelf.files['/a'] = 'words'
         self.assertEqual(self.fetch('http://cal.example/a'), 'locked'); self.assertEqual(met, []); self.assertEqual(self.fetch('http://nas.lan/a'), b'words'); met.clear(); self.assertEqual(self.fetch('http://both.example/a'), b'words'); self.assertEqual(met, ['10.0.0.5'])

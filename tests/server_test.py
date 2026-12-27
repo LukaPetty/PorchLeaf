@@ -238,7 +238,7 @@ class Lists(Base):
 
 class Walls(Base):
     def test_every_action_without_and_with_too_little_sign_in(self):
-        sam = self.owner(); alex = self.member(sam); alone = Phone(self.house); bodies = {'/api/change': {'op': 'a' * 32, 'do': 'add'}, '/api/password': {'current': 'x', 'new': 'y'}, '/api/invite': {}, '/api/signout': {}}; public = {'/api/me', '/api/setup', '/api/join', '/api/signin', '/api/signout'}
+        sam = self.owner(); alex = self.member(sam); alone = Phone(self.house); bodies = {'/api/change': {'op': 'a' * 32, 'do': 'add'}, '/api/password': {'current': 'x', 'new': 'y'}, '/api/invite': {}, '/api/signout': {}, '/api/chat/ask': {'op': 'a' * 32, 'chat': None, 'text': 'Hi'}, '/api/chat/again': {'chat': 'abc', 'message': 1}, '/api/chat/stop': {'chat': 'abc'}, '/api/chat/remove': {'chat': 'abc'}, '/api/chat/clear': {}}; public = {'/api/me', '/api/setup', '/api/join', '/api/signin', '/api/signout'}
         for path, (method, _, _) in leaf.ACTIONS.items():
             if path in public: continue
             body = None if method == 'GET' else bodies.get(path, {'id': 'abc'}); self.assertEqual(alone.ask(path, body)[0], 401, path)

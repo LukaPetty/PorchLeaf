@@ -25,7 +25,7 @@ export default function (main, app) {
   });
   /* One true line about what is real here. Find and the bell use the calendar and the events, so those count also without a block. */
   function whatIsReal() {
-    const real = [cams ? 'cameras' : '', cal ? 'calendar' : '', wx && tiles.includes('weather') ? 'weather' : ''].filter(Boolean), last = real.pop(), sample = !store.shared || !cal || !cams && cameras.length > 0 || !wx && tiles.includes('weather') && store.weather();
+    const real = [cams ? 'cameras' : '', cal ? 'calendar' : '', wx && tiles.includes('weather') ? 'weather' : '', app.brain && has('chat') ? 'chat' : ''].filter(Boolean), last = real.pop(), sample = !store.shared || !cal || !cams && cameras.length > 0 || !wx && tiles.includes('weather') && store.weather();
     const parts = [store.shared ? 'lists are shared' : '', last ? (real.length ? real.join(', ') + ' and ' : '') + last + (real.length || last === 'cameras' ? ' are real' : ' is real') : '', EXTRA.some(services.live) ? 'services are live' : ''].filter(Boolean);
     if (!parts.length) return 'Showing sample data'; const words = parts.join(', '); return words[0].toUpperCase() + words.slice(1) + (sample ? ', the rest is sample data' : '');
   }

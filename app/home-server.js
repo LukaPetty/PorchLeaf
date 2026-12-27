@@ -56,6 +56,12 @@ export const frigate = {
 /* The calendar and the weather on Home. The server reads them from the internet; this page never goes there. */
 export const days = {calendar: () => ask('calendar'), weather: () => ask('weather')};
 
+/* The chat with your own AI. The server talks to it; this page never does. */
+export const brain = {
+  list: () => ask('chats'), see: (id, since, size) => ask('chat?' + new URLSearchParams({id, since, size})), newOp,
+  ask: what => ask('chat/ask', what), again: what => ask('chat/again', what), stop: what => ask('chat/stop', what), remove: what => ask('chat/remove', what), clear: what => ask('chat/clear', what)
+};
+
 export const household = {
   me: () => ask('me'), people: () => ask('people'),
   setup: (code, name, password) => ask('setup', {code, name, password}), join: (invite, name, password) => ask('join', {invite, name, password}),

@@ -2,23 +2,16 @@
 
 This is the only file that goes there. A calendar link works like a password, so it never gets into the page, the terminal,
 an error or a backup. The page gets titles and times. Places, notes, guests and links are dropped while the file is read."""
-import http.client, ipaddress, math, re, socket, time, zoneinfo
+import http.client, math, re, time, zoneinfo
 from urllib.parse import urljoin, urlsplit
 import ics, services
-from services import Failed, Moved, Service, Trouble, WORDS, number, part, plain, understood
+from services import Failed, Moved, Service, Trouble, WORDS, number, part, plain, public, reach, understood
 
 DAYS_READ, MAX_CALENDARS, FILE_MOST, HOPS = 9, 10, 10485760, 3   # days read ahead (two spare ones for an older reading), bytes in one calendar, redirects
 WORDS.update({
     'locked': '%s is at an address on the internet, so it needs an https link.', 'away': '%s sends visitors to an address this server doesn’t go to.', 'closed': '%s can’t be opened. The link may have been replaced or turned off.',
     'not-one': '%s didn’t send a whole calendar. Check the link in the settings file.', 'huge': '%s is too big to read here.', 'limit': '%s takes no more questions right now. This tries again by itself.'})
 
-def public(address):
-    """Is this address on the open internet? Addresses that carry another one inside count as that one."""
-    ip = ipaddress.ip_address(address.partition('%')[0])
-    if ip.version == 6:
-        inner = ip.ipv4_mapped or ip.sixtofour or (ip.teredo[1] if ip.teredo else None) or (ipaddress.ip_address(int(ip) & 0xffffffff) if ip in ipaddress.ip_network('64:ff9b::/96') else None)
-        if inner: ip = inner
-    return ip.is_global and not (ip.is_multicast or ip.is_reserved or ip.version == 6 and ip.is_site_local)
 def link(value):
     """(scheme, host, port, path) of a web address, or None."""
     try: parts = urlsplit(value); port = parts.port
@@ -55,18 +48,9 @@ class Web(Service):
     # Going there
     def line(self, left):
         """Connects to one checked address. Checking the address itself, and not only the name, means that a name can't point somewhere else a moment later."""
-        scheme, host, port, outside = self.hop; end = time.monotonic() + left; found = []
-        for family, kind, proto, _, where in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
-            if where not in [one[3] for one in found]: found.append((family, kind, proto, where))
-        may = [one for one in found if (public(one[3][0]) if outside else scheme == 'https' or not public(one[3][0]))][:4]
-        if not may: raise Failed('away' if outside else 'locked')
-        for at, (family, kind, proto, where) in enumerate(may):
-            wire = socket.socket(family, kind, proto)
-            try: wire.settimeout(max(.1, (end - time.monotonic()) / (len(may) - at))); wire.connect(where); break
-            except OSError:
-                wire.close()
-                if at == len(may) - 1: raise
-        self.was_public = public(where[0]); wire.settimeout(max(.1, end - time.monotonic()))
+        scheme, host, port, outside = self.hop; end = time.monotonic() + left
+        wire, where = reach(host, port, left, lambda address: public(address) if outside else scheme == 'https' or not public(address), 'away' if outside else 'locked')
+        self.was_public = public(where); wire.settimeout(max(.1, end - time.monotonic()))
         if scheme == 'https':
             wire = self.trust().wrap_socket(wire, server_hostname=host, do_handshake_on_connect=False)
             try: wire.do_handshake()   # the time limit is for the whole handshake

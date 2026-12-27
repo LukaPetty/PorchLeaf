@@ -11,10 +11,11 @@ import settings from './pages/settings.js';
 import chat from './pages/chat.js';
 import people from './pages/people.js';
 import door from './pages/door.js';
-import {homeSource, household, programs, frigate, days} from './home-server.js';
+import {homeSource, household, programs, frigate, days, brain} from './home-server.js';
 import {createServices, sampleServices} from './services.js';
 import {createCameras} from './cameras.js';
 import {createDays} from './days.js';
+import {createChat} from './chat.js';
 
 const main = document.querySelector('#page'), bar = document.querySelector('#bar'), storage = browserStorage();
 
@@ -29,7 +30,7 @@ function showDoor(kind, note = '') { bar.hidden = true; document.title = 'PorchL
 async function whoIsThere() {
   createLooks(storage, {});
   for (;;) try {
-    const {setup, person, cameras, calendar, weather} = await household.me(); if (person) return {...person, cameras: cameras === true, calendar: calendar === true, weather: weather === true};
+    const {setup, person, cameras, calendar, weather, chat} = await household.me(); if (person) return {...person, cameras: cameras === true, calendar: calendar === true, weather: weather === true, chat: chat === true};
     showDoor(setup ? 'setup' : invite ? 'join' : 'signin'); return new Promise(() => {});   // signing in loads the page again
   } catch (error) { await new Promise(again => main.replaceChildren(h('p', {class: 'lead', role: 'alert'}, error.message), h('button', {class: 'b', onclick: again}, 'Try again'))); }
 }
@@ -57,13 +58,15 @@ const cal = person?.calendar ? createDays({ask: days.calendar, keep: 86400}) : n
 let chatAddress = '';
 try { const url = new URL(config.chatAddress); if (/^https?:$/.test(url.protocol)) chatAddress = url.href; } catch { /* none set */ }
 
+const talk = person?.chat && !chatAddress ? createChat(brain) : null;   // your own AI, if the home server has one
+
 const has = page => page === 'people' ? !!person : page === 'home' || page === 'reminders' ? page === 'home' || tabs.includes('lists') || tiles.includes('reminders')
   : page === 'lists' ? names.length > 0 && tabs.includes('lists') : page === 'security' ? (cams || cameras.length > 0) && tabs.includes('security') : page === 'chat' ? tabs.includes('chat') && !chatAddress : page === 'style' && tabs.includes('settings');
 const wanted = () => { const page = location.hash.slice(1); return Object.hasOwn(PAGES, page) && has(page) ? page : 'home'; };
 
 const services = server ? createServices(programs) : sampleServices(sample.checks);   // asked only while Home shows one of the extra blocks
 const app = {config, services, storage, looks, tiles, chatAddress, has, handed: null,
-  names, cameras, cams, cal, sky, person, household,
+  names, cameras, cams, cal, sky, brain: talk, person, household,
   async signOut() { try { await household.signOut(); location.reload(); } catch (error) { toast(error.message); } },
   /* Opens a page, and can hand it something: a question for Chat, an event for Security. */
   go(page, handed = null) { app.handed = handed; if (wanted() === page) show(); else location.hash = page; }
