@@ -42,9 +42,9 @@ export function createCameras({ask, change, picture, still, clip, now = () => Da
 /* ---------- The words ---------- */
 /* Every time here is the home's time, like the events, also on a phone in another time zone. "clock" comes from the home server:
    [[since when, minutes ahead of UTC], ...]. The date it gives is only good for its UTC parts. */
-const there = (at, clock) => { const step = (clock || []).filter(([from]) => from <= at).pop() || clock?.[0]; return new Date(at + (step ? step[1] : -new Date(at).getTimezoneOffset()) * 60000); };
+export const there = (at, clock) => { const step = (clock || []).filter(([from]) => from <= at).pop() || clock?.[0]; return new Date(at + (step ? step[1] : -new Date(at).getTimezoneOffset()) * 60000); };
 export const homeTime = (at, clock, seconds = false) => there(at, clock).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit', ...(seconds ? {second: '2-digit'} : {}), timeZone: 'UTC'});
-const homeDay = (at, clock) => Math.floor(there(at, clock).getTime() / 86400000);
+export const homeDay = (at, clock) => Math.floor(there(at, clock).getTime() / 86400000);
 export function sayDark(camera, view, last = 0, now = Date.now()) {
   if (camera?.private) return ['Private', ''];
   if (view.state === 'waiting') return ['Looking…', ''];

@@ -6,11 +6,11 @@ The open version of the dashboard from my home AI.
 
 This is the look of [Myka](https://github.com/LukaPetty/myka), the private AI I built for my household, as a small project you can run yourself. It has six pages: Home, Chat, Security, Lists, Reminders and Settings. It works on a phone and on a computer.
 
-It's a starter. Everything it shows is made up, and you decide what to connect.
+It's a starter. Until you connect something, everything it shows is made up.
 
 > **Please read this first**
 >
-> - **It's sample data.** The calendar, the weather, the alerts and the events are invented.
+> - **It starts with sample data.** The calendar, the weather, the alerts and the events are invented until you connect real ones. Home says which parts are real.
 > - **Security isn't a security system.** The cameras are drawings, until you [connect Frigate](#real-cameras). Even then it only shows what Frigate saw, and it can miss things.
 > - **There is no AI in it.** Chat is a demo with a few fixed answers, unless you link your own chat page.
 > - **Keep it off the public internet**, with or without the home server below. This is a personal project, and no outside expert has checked its security.
@@ -41,7 +41,7 @@ Opening `index.html` directly doesn't work, because browsers block parts of page
 - **Security:** drawn scenes, a day you can slide through, and three modes that decide which sample events count as alerts.
 - **Settings:** nine themes, colors for the bar and the logo, rounded or sharp corners, and names.
 
-Without the home server below, your changes are saved in your browser only, so another device or browser starts fresh. The page loads nothing from other servers and sends nothing out. With the home server, it talks only to that server.
+Without the home server below, your changes are saved in your browser only, so another device or browser starts fresh. The page loads nothing from other servers and sends nothing out. With the home server, it talks only to that server. The home server itself goes to the internet only if you connect a [calendar or the weather](#real-calendar-and-weather).
 
 ## Share lists with your household
 
@@ -53,7 +53,7 @@ An optional small server adds a sign-in, and lists and reminders that everyone i
 
 A change shows up on the other phones within about 5 seconds. If two people change the same thing, the second one is told and chooses which version to keep. Without a connection nothing is saved, and the page says so.
 
-Shared: lists and reminders. Everything else is still sample data, except the [extra blocks](#extra-blocks) and [cameras](#real-cameras) you connect. Looks and read alerts stay on each device.
+Shared: lists and reminders. Everything else is still sample data, except the [extra blocks](#extra-blocks), the [cameras](#real-cameras) and the [calendar and weather](#real-calendar-and-weather) you connect. Looks and read alerts stay on each device.
 
 ### Use it on your phones
 
@@ -120,7 +120,7 @@ key =
 ```
 
 1. Make the file private: `chmod 600 services.ini`. The server refuses a file that other people on the computer can open, or that is inside the project folder. On Windows it can't check who can open it.
-2. Try it: `python3 server/porchleaf.py check`. It reads each program once and changes nothing.
+2. Try it: `python3 server/porchleaf.py check`. It reads everything in the file once and changes nothing.
 3. Restart the server. It reads the file only when it starts.
 
 If a program runs on another computer, use an https address with a certificate this computer trusts. With plain http, others on that network could read the password.
@@ -167,7 +167,7 @@ You get pictures that renew every few seconds, today's events with their clips, 
 4. Run `python3 server/porchleaf.py check`. Frigate makes its own certificate, so the first time it says that it can't be trusted and shows its fingerprint. If you are sure that this is your Frigate, add the `fingerprint = ...` line it gives you and run it again.
 5. Restart the server.
 
-In Docker, Frigate makes a new certificate when its container is made again, for example after an update. Then the page shows no pictures until you check the new fingerprint and put it in. Giving Frigate your own certificate avoids that. The camera page shows the time at home: the time zone of the server's computer, also on a phone that is somewhere else. To use another one, add a line like `timezone = Europe/Paris`.
+In Docker, Frigate makes a new certificate when its container is made again, for example after an update. Then the page shows no pictures until you check the new fingerprint and put it in. Giving Frigate your own certificate avoids that. The camera page shows the time at home: the time zone of the server's computer, also on a phone that is somewhere else. To use another one, add a line like `timezone = Europe/Paris`. The [calendar](#real-calendar-and-weather) then uses it too.
 
 Frigate's port 5000 works too, without a user, a password or a fingerprint. But anyone who can reach that port can change everything in Frigate, so use it only if it's open to this computer alone.
 
@@ -195,7 +195,69 @@ A change takes up to about 10 seconds to reach TwoKnock. If PorchLeaf is off, Tw
 - When a camera or Frigate doesn't answer, the picture goes away and the page says since when. An old picture is never shown as a new one.
 - A clip is ready about 25 seconds after the event ends. Clips over 150 MB don't play here.
 - If a clip doesn't play, look at how your camera records. Every browser plays H.264, but not every one plays H.265.
-- While Frigate is connected, the bell and Find use its events. The rest of Home is still sample data.
+- While Frigate is connected, the bell and Find use its events.
+
+## Real calendar and weather
+
+Home can show your real calendars and the real weather. Both are off until you set them up, and both need the home server.
+
+**This is PorchLeaf's first contact with the internet.** Everything else stays between your devices, the home server and the programs you connect. Here the home server fetches something from outside:
+
+| | Who it asks | What they see | How often |
+| --- | --- | --- | --- |
+| Calendar | The company that keeps your calendar | Your home's internet address, and that someone reads this link | About every 10 minutes |
+| Weather | [Open-Meteo](https://open-meteo.com/) | Your home's internet address, and your location rounded to about 10 km. It says it deletes its logs after 90 days | About every 30 minutes |
+
+It asks only while someone has Home open. Your phone never talks to these services, and the page never gets a calendar's link or your coordinates.
+
+### Connect a calendar
+
+PorchLeaf reads a private calendar link (ICS, also called iCal). It only reads, so it can't change anything in your calendar.
+
+**The link works like a password.** Anyone who has it can read that calendar, so don't send it around. If it gets out, make a new one or turn it off.
+
+- **Google:** open Google Calendar on a computer, then **Settings**. Under **Settings for my calendars**, choose the calendar, then **Integrate calendar**, and copy the **Secret address in iCal format**. Don't use the public address: for that one, the calendar has to be public. **Reset** there makes a new secret address. A work or school account may not offer it. ([Google's help](https://support.google.com/calendar/answer/37648?hl=en))
+- **iCloud:** Apple offers a link only for a **Public Calendar**. Anyone with the link can read it, so I suggest a separate calendar with only what may be seen. In the Calendar app on an iPhone, tap the info button next to that calendar, turn on **Public Calendar**, then tap **Share Link**. Turning **Public Calendar** off ends it. ([Apple's help](https://support.apple.com/guide/iphone/share-icloud-calendars-iph7613c4fb/ios))
+- **Outlook.com:** in **Settings → Calendar → Shared calendars**, under **Publish a calendar**, choose the calendar and how much to show, publish it, and copy the **ICS** link. You can unpublish it in the same place. A work account may not allow it. ([Microsoft's help](https://support.microsoft.com/en-us/office/share-your-calendar-in-outlook-com-0fc1cb48-569d-4d1e-ac20-5a9b3f5e6ff2))
+- **Others:** any link to an ICS file should work, if it starts with `https://` or `webcal://` and needs no user name or password. `http://` works only for this computer or a private address at home.
+
+Add this to `services.ini`, the same private file as for the [extra blocks](#connect-them). Each calendar line has a short id, the name to show, a comma and the link:
+
+```ini
+[calendar]
+calendar one = Family, https://calendar.example.com/private-link/basic.ics
+calendar two = Work, https://calendar.example.org/another-link.ics
+```
+
+Then run `python3 server/porchleaf.py check` and restart the server.
+
+The page shows the times at home, also on a phone that is somewhere else. That is the time zone of the server's computer. To use another one, add a line like `timezone = Europe/Paris`.
+
+### Connect the weather
+
+You need no account and no key. Add this, with a place near you:
+
+```ini
+[weather]
+latitude = 48.9
+longitude = 2.4
+place = Paris
+unit = C
+```
+
+`unit` is `C` or `F`. One digit after the point is enough. The server rounds anything longer before it asks. Then run `check` and restart, as above.
+
+The weather comes from [Open-Meteo.com](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The page says so, and that has to stay. The free service is [for non-commercial use](https://open-meteo.com/en/terms).
+
+### Good to know
+
+- **Everyone who is signed in sees every calendar you connect**, for the next 7 days: titles, times and the calendar's name. Places, notes, guests and links in an event are dropped when the file is read. An event marked private shows only as "Private event".
+- **It never guesses a time.** If it can't read an event for sure, for example because nobody knows its time zone, it leaves the event out and says how many are missing. Look in your calendar app for those.
+- If someone changed "this and all following events" in a series, it may show only the first changed one and say that something can't be read.
+- If a calendar doesn't answer, the last reading stays for up to a day, with its age. How soon a change of yours reaches the link is up to the calendar's company.
+- Weather that can't be renewed goes away after an hour. **Don't rely on this page for storm warnings.** A forecast can be wrong or late.
+- At most 10 calendars of 10 MB each, and 300 events. The page says so if there are more.
+- The links and the location are only in `services.ini`. They aren't in the page, the terminal's messages or a backup. The one exception is `check`, which shows you the rounded location it asked about.
 
 ## Make it yours
 
@@ -205,6 +267,7 @@ A change takes up to about 10 seconds to reach TwoKnock. If PorchLeaf is off, Tw
 | Which tabs and blocks show, list names, camera names | Edit `config.js` |
 | Service checks, ad blocking, Game Mode | See [Extra blocks](#extra-blocks) |
 | Real cameras | See [Real cameras](#real-cameras) |
+| Real calendar and weather | See [Real calendar and weather](#real-calendar-and-weather) |
 | Your own chat page | Put its address in `chatAddress` in `config.js`. The Chat tab then opens it |
 | The made-up data | Edit `sample-data.js`, then use **Start over** in Settings |
 | The logo | Edit `houseLeaf` in `app/drawings.js`, `icon.svg`, and `icon-phone.png` for the iPhone Home Screen |
@@ -226,20 +289,23 @@ More extra blocks, if people ask for them. That's a plan, not a promise.
 
 ## Tests
 
-- `node --test tests/*.test.js` checks how typed text is read and how data is kept. It needs Node 22 or newer.
+- `node --test tests/*.test.js` checks how typed text is read, how data is kept, and what the calendar and the weather say. It needs Node 22 or newer.
 - `python3 tests/browser.py` uses every page in a real browser. It needs Playwright for Python.
 - `python3 tests/server_test.py` checks the home server, also as a stranger and with broken requests.
 - `python3 tests/home_browser.py` lets two invented people use the home server at once. It needs Playwright and `openssl`.
 - `python3 tests/services_test.py` and `python3 tests/blocks_browser.py` check the extra blocks, with stand-ins for the three programs that also misbehave.
 - `python3 tests/cameras_test.py` and `python3 tests/cameras_browser.py` do the same for the camera page, with a stand-in for Frigate and a drawn test picture.
+- `python3 tests/ics_test.py` checks how calendar files are read, also broken and hostile ones. `python3 tests/days_test.py` and `python3 tests/days_browser.py` check the calendar and the weather, with stand-ins for both services that also misbehave.
 
 I ran the browser tests with the Chromium and WebKit engines (the ones behind Chrome and Safari) at phone, small phone and computer sizes, in light and dark.
 
-I also tried it with the home server on one real iPhone, for one short test. That was before the extra blocks and the camera page, so those haven't been on a real phone yet.
+I also tried it with the home server on one real iPhone, for one short test. That was before the extra blocks, the camera page and the real calendar and weather, so those haven't been on a real phone yet.
 
 The extra blocks were tested against fresh copies of the real programs on Linux. Game Mode ran with a tiny stand-in program instead of an AI model, so I haven't seen it free a real graphics card yet.
 
 The camera page was tested against a fresh copy of Frigate 0.18.4 that watched a public stock video, with both of its ports and a view-only account, and with the real TwoKnock and a pretend phone. **It hasn't run with a real camera yet**, and no real iPhone has played its clips.
+
+I compared the calendar reader with two well-known Python libraries (icalendar and recurring-ical-events) on more than 50,000 made-up calendars. The start times were the same, except that the libraries skipped some extra dates on a day that also had a removed or moved event. End times differed only for some events across a clock change. The weather was tried with the real Open-Meteo, for one big city. **It hasn't read a real Google, iCloud or Outlook calendar yet.** The steps above come from their help pages.
 
 Not tested yet: other versions of these programs, H.265 recordings, clips over a slow connection, Pi-hole over https, Android phones, Firefox, starting it or the home server on Windows or a Mac, Caddy, weeks of daily use, and screen readers.
 

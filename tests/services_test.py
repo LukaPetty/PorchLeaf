@@ -11,7 +11,7 @@ class Blocks(Base):
         self.kuma, self.hole, self.swap = Kuma(), Hole(), Swap()
         for one in (self.kuma, self.hole, self.swap): self.addCleanup(one.stop)
         for name, value in {'ONE_ASK': .8, 'ONE_JOB': 1.6}.items(): p = mock.patch.object(programs, name, value); p.start(); self.addCleanup(p.stop)
-        for kind in programs.MAKE.values(): p = mock.patch.object(kind, 'FRESH', 0); p.start(); self.addCleanup(p.stop)
+        for kind in map(programs.MAKE.get, programs.BLOCKS): p = mock.patch.object(kind, 'FRESH', 0); p.start(); self.addCleanup(p.stop)
         super().setUp(); self.sam = self.owner(); self.alex = self.member(self.sam)
     def start(self):
         super().start(); self.house.programs = {'checks': programs.Checks('Uptime Kuma', self.kuma.where, 'home'), 'adblock': programs.AdBlock('Pi-hole', self.hole.where, self.hole.password), 'gamemode': programs.GameMode('llama-swap', self.swap.where, self.swap.key)}

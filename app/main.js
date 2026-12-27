@@ -11,9 +11,10 @@ import settings from './pages/settings.js';
 import chat from './pages/chat.js';
 import people from './pages/people.js';
 import door from './pages/door.js';
-import {homeSource, household, programs, frigate} from './home-server.js';
+import {homeSource, household, programs, frigate, days} from './home-server.js';
 import {createServices, sampleServices} from './services.js';
 import {createCameras} from './cameras.js';
+import {createDays} from './days.js';
 
 const main = document.querySelector('#page'), bar = document.querySelector('#bar'), storage = browserStorage();
 
@@ -28,7 +29,7 @@ function showDoor(kind, note = '') { bar.hidden = true; document.title = 'PorchL
 async function whoIsThere() {
   createLooks(storage, {});
   for (;;) try {
-    const {setup, person, cameras} = await household.me(); if (person) return {...person, cameras: cameras === true};
+    const {setup, person, cameras, calendar, weather} = await household.me(); if (person) return {...person, cameras: cameras === true, calendar: calendar === true, weather: weather === true};
     showDoor(setup ? 'setup' : invite ? 'join' : 'signin'); return new Promise(() => {});   // signing in loads the page again
   } catch (error) { await new Promise(again => main.replaceChildren(h('p', {class: 'lead', role: 'alert'}, error.message), h('button', {class: 'b', onclick: again}, 'Try again'))); }
 }
@@ -50,6 +51,7 @@ const tiles = list(config.tiles, ['calendar', 'weather', 'lists', 'reminders', '
 const names = (config.lists || []).filter(l => l && /^[\w-]{1,40}$/.test(l.id) && l.name);
 const cameras = (config.cameras || []).filter(c => c && typeof c.id === 'string' && c.name);   // drawings
 const cams = person?.cameras ? createCameras(frigate) : null;                                     // real ones, if the home server has them
+const cal = person?.calendar ? createDays({ask: days.calendar, keep: 86400}) : null, sky = person?.weather ? createDays({ask: days.weather, keep: 3600}) : null;   // the same for these two
 
 /* Your own chat page, if you set one. Only ordinary web addresses count. */
 let chatAddress = '';
@@ -61,7 +63,7 @@ const wanted = () => { const page = location.hash.slice(1); return Object.hasOwn
 
 const services = server ? createServices(programs) : sampleServices(sample.checks);   // asked only while Home shows one of the extra blocks
 const app = {config, services, storage, looks, tiles, chatAddress, has, handed: null,
-  names, cameras, cams, person, household,
+  names, cameras, cams, cal, sky, person, household,
   async signOut() { try { await household.signOut(); location.reload(); } catch (error) { toast(error.message); } },
   /* Opens a page, and can hand it something: a question for Chat, an event for Security. */
   go(page, handed = null) { app.handed = handed; if (wanted() === page) show(); else location.hash = page; }
@@ -121,7 +123,7 @@ function follow() {
 
 try {
   const local = browserSource(sample, storage);
-  app.store = await createStore({source: server ? homeSource(local, signedOut) : local, lists: names, cameras, live: cams});
+  app.store = await createStore({source: server ? homeSource(local, signedOut) : local, lists: names, cameras, live: cams, calendar: cal, weather: !sky});
   drawBar(); draw(true);
   addEventListener('hashchange', () => { if (!invited()) show(); });
   if (server) { follow(); if (invite) toast('You are signed in as ' + person.name + '. Sign out first to use an invite.'); }

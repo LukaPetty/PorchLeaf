@@ -53,6 +53,9 @@ export const frigate = {
   picture: (camera, size) => with_('picture', {camera, size, t: ++turn}), still: (id, size) => with_('event', {id, size}), clip: id => with_('clip', {id})
 };
 
+/* The calendar and the weather on Home. The server reads them from the internet; this page never goes there. */
+export const days = {calendar: () => ask('calendar'), weather: () => ask('weather')};
+
 export const household = {
   me: () => ask('me'), people: () => ask('people'),
   setup: (code, name, password) => ask('setup', {code, name, password}), join: (invite, name, password) => ask('join', {invite, name, password}),

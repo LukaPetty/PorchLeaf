@@ -12,7 +12,7 @@ network and must stay off the public internet."""
 import argparse, collections, contextlib, getpass, hashlib, hmac, http.server, json, os, re, secrets, signal, socket, sqlite3, sys, threading, time, unicodedata
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
-import cameras, services
+import cameras, days, services
 
 ROOT = Path(__file__).resolve().parent.parent
 HTML, JS, CSS, SVG, FONT, TEXT = 'text/html; charset=utf-8', 'text/javascript; charset=utf-8', 'text/css; charset=utf-8', 'image/svg+xml', 'font/woff2', 'text/plain; charset=utf-8'
@@ -20,7 +20,7 @@ HTML, JS, CSS, SVG, FONT, TEXT = 'text/html; charset=utf-8', 'text/javascript; c
 FILES = {'/': ('index.html', HTML), '/index.html': ('index.html', HTML), '/icon.svg': ('icon.svg', SVG), '/icon-phone.png': ('icon-phone.png', 'image/png'), '/fonts/gabarito.woff2': ('fonts/gabarito.woff2', FONT), '/fonts/OFL.txt': ('fonts/OFL.txt', TEXT)}
 FILES.update({'/' + name: (name, CSS) for name in ('style/base.css', 'style/controls.css', 'style/pages.css')})
 FILES.update({'/' + name: (name, JS) for name in ('config.js', 'sample-data.js', *('app/' + part + '.js' for part in (
-    'main', 'cameras', 'controls', 'day', 'demo-chat', 'drawings', 'home-server', 'looks', 'parts', 'read', 'services', 'store', 'pages/blocks', 'pages/chat', 'pages/door', 'pages/home', 'pages/lists', 'pages/live', 'pages/people', 'pages/reminders', 'pages/security', 'pages/settings')))})
+    'main', 'cameras', 'controls', 'day', 'days', 'demo-chat', 'drawings', 'home-server', 'looks', 'parts', 'read', 'services', 'store', 'pages/blocks', 'pages/chat', 'pages/door', 'pages/home', 'pages/lists', 'pages/live', 'pages/people', 'pages/reminders', 'pages/security', 'pages/settings')))})
 MEMBERS_ONLY = {'/config.js', '/sample-data.js'}   # these can hold household names
 SWITCH = '/app/has-server.js'                      # tells the page that this server is here
 
@@ -431,7 +431,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with self.server.data.read() as c:
             try: row = self.who(c)
             except Refused: return 200, {'setup': False, 'person': None}
-        return 200, {'setup': False, 'person': {'id': row['id'], 'name': row['name'], 'owner': bool(row['owner'])}, 'cameras': 'cameras' in self.server.programs}
+        return 200, {'setup': False, 'person': {'id': row['id'], 'name': row['name'], 'owner': bool(row['owner'])}, **{kind: kind in self.server.programs for kind in ('cameras', 'calendar', 'weather')}}
     def first_owner(self, body):
         code, name, password = shape(body, 'code', 'name', 'password'); want = self.server.code
         if not want: raise Refused(409, 'ready', 'This server already has an owner. Sign in, or ask the owner for an invite.')
@@ -521,7 +521,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
     # The programs behind the extra blocks. Everyone signed in may see them; only an owner may change something.
     def services(self, _):
         with self.server.data.read() as c: self.who(c)
-        return 200, {kind: one.look() for kind, one in self.server.programs.items() if kind != 'cameras'}
+        return 200, {kind: one.look() for kind, one in self.server.programs.items() if kind in services.BLOCKS}
+    def calendar(self, _): return self.one_of('calendar')
+    def weather(self, _): return self.one_of('weather')
+    def one_of(self, kind):
+        with self.server.data.read() as c: self.who(c)
+        one = self.server.programs.get(kind)
+        if not one: raise Refused(409, 'unset', 'That is not set up on this server.')
+        return 200, one.look()
     def adblock(self, body):
         self.owner_only(); minutes, seen = shape(body, 'minutes', 'seen')
         if type(minutes) is not int or minutes not in (0, 5, 30): raise bad()
@@ -680,7 +687,7 @@ class Play:
         with self.house.open_lock:
             if self.person: self.house.plays[self.person] -= 1; self.person = None; self.house.plays += collections.Counter()   # forgets the zeros
 def INVITE_OVER(): return Refused(403, 'invite', 'This invite was already used or is too old. Ask the owner for a new one.')
-ACTIONS = {'/api/me': ('GET', 0, Handler.me), '/api/state': ('GET', 0, Handler.state), '/api/people': ('GET', 0, Handler.people), '/api/services': ('GET', 0, Handler.services), '/api/cameras': ('GET', 0, Handler.cameras),
+ACTIONS = {'/api/me': ('GET', 0, Handler.me), '/api/state': ('GET', 0, Handler.state), '/api/people': ('GET', 0, Handler.people), '/api/services': ('GET', 0, Handler.services), '/api/cameras': ('GET', 0, Handler.cameras), '/api/calendar': ('GET', 0, Handler.calendar), '/api/weather': ('GET', 0, Handler.weather),
     '/api/cameras/picture': ('GET', 0, Handler.camera_picture), '/api/cameras/event': ('GET', 0, Handler.event_picture), '/api/cameras/clip': ('GET', 0, Handler.clip), '/api/change': ('POST', BIG_BODY, Handler.change),
     **{'/api/' + path: ('POST', SMALL_BODY, action) for path, action in {'setup': Handler.first_owner, 'join': Handler.join, 'signin': Handler.signin, 'signout': Handler.signout, 'password': Handler.password, 'device/signout': Handler.device_out,
         'invite': Handler.invite, 'invite/cancel': Handler.invite_cancel, 'person/signout': Handler.person_out, 'person/remove': Handler.person_remove, 'adblock': Handler.adblock, 'gamemode': Handler.gamemode, 'cameras/change': Handler.cameras_change}.items()}}
@@ -754,7 +761,7 @@ def main(words=None):
     ask = argparse.ArgumentParser(description='PorchLeaf’s home server: a sign-in and shared lists for one household.')
     ask.add_argument('do', nargs='?', default='start', choices=['start', 'backup', 'reset-password', 'check']); ask.add_argument('what', nargs='?', default='', help='the new file for backup, or the name for reset-password')
     ask.add_argument('--data', default=str(data_place()), help='where the data is kept (%(default)s)'); ask.add_argument('--port', type=int, default=8000)
-    ask.add_argument('--services', default='', help='the settings file for the extra blocks (services.ini next to the data)')
+    ask.add_argument('--services', default='', help='the settings file for what you connect (services.ini next to the data)')
     ask.add_argument('--address', default='', help='the private https address your phones open'); said = ask.parse_args(words); os.umask(0o077)
     try:
         if said.do == 'backup':

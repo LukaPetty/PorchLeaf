@@ -12,6 +12,7 @@
      change(what)        sends one change to a row and gives {result, state}; an error means "not saved"
      latest()            gives {lists, reminders} when something is new, or null */
 import {today, midnight, dayOf} from './read.js';
+import {calendarRows} from './days.js';
 
 const PREFIX = 'porchleaf:';
 const copy = value => structuredClone(value);
@@ -64,8 +65,9 @@ export const MODES = {
   night: {name: 'Night', note: 'People, animals', kinds: ['person', 'animal']}
 };
 
-/* "live" is app/cameras.js when real cameras are connected. Their events then take the place of the sample ones. */
-export async function createStore({source, lists: names, cameras, live = null}) {
+/* "live" is app/cameras.js when real cameras are connected, and "calendar" comes from app/days.js when a real calendar is.
+   Their events then take the place of the sample ones. "weather" is false when the real weather is connected. */
+export async function createStore({source, lists: names, cameras, live = null, calendar = null, weather = true}) {
   const listIds = names.map(list => list.id), cameraIds = cameras.map(camera => camera.id);
   const state = {}, watchers = new Set(), shared = typeof source.change === 'function';
   let line = Promise.resolve();   // changes run one at a time, in the order they were made
@@ -209,12 +211,15 @@ export async function createStore({source, lists: names, cameras, live = null}) 
       remove: (id, seen) => editReminder(id, () => null, seen)
     },
 
+    /* What is real here, so nobody calls it a sample, or the other way around. */
+    real: {calendar: !!calendar, weather: !weather, cameras: !!live},
     /* Calendar events with real dates, the ones already over left out. */
     calendar(days = 7) {
+      if (calendar) return calendarRows(calendar.get(), days);
       return state.calendar.map(e => { const d = midnight(Number(e.day) || 0), m = minutes(e.time); d.setHours(Math.floor(m / 60), m % 60); return {title: text(e.title, 200), at: d.getTime(), day: Number(e.day) || 0}; })
         .filter(e => e.day >= 0 && e.day < days && (e.day > 0 || e.at > today().getTime() - 3600000)).sort((a, b) => a.at - b.at);
     },
-    weather: () => state.weather,
+    weather: () => weather ? state.weather : null,
 
     security: {
       cameras, events, mode: () => state.mode, alerts: rings,
@@ -236,7 +241,7 @@ export async function createStore({source, lists: names, cameras, live = null}) 
       return [
         ...names.flatMap(list => state.lists[list.id].filter(i => !i.deleted && has(i.title, i.notes)).map(i => ({kind: 'list', list: list.id, title: i.title, where: list.name + (i.done ? ', done' : '')}))),
         ...state.reminders.filter(r => !r.done && has(r.title)).map(r => ({kind: 'reminder', title: r.title, at: r.at})),
-        ...this.calendar().filter(e => has(e.title)).map(e => ({kind: 'calendar', title: e.title, at: e.at})),
+        ...this.calendar().filter(e => e.once !== false && has(e.title)).map(e => ({kind: 'calendar', title: e.title, at: e.at, day: e.day, words: e.words})),
         ...events().filter(e => has(e.says, e.kind, camera[e.camera])).map(e => ({kind: 'event', title: e.says, where: camera[e.camera], event: e.id}))
       ].slice(0, 40);
     }

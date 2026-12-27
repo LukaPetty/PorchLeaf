@@ -1,4 +1,4 @@
-"""Stand-ins for Uptime Kuma, Pi-hole, llama-swap and Frigate, for the tests. They answer like the real ones and can be told to misbehave."""
+"""Stand-ins for Uptime Kuma, Pi-hole, llama-swap, Frigate, a calendar provider and Open-Meteo, for the tests. They answer like the real ones and can be told to misbehave."""
 import http.server, json, re, threading, time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -88,3 +88,26 @@ class Frigate(Fake):
         if one[2] != 'clip.mp4': return h.send(200, self.picture, 'image/jpeg')
         if not event['has_clip']: return no()
         h.send_response(200); h.send_header('Content-Type', 'video/mp4'); h.end_headers(); h.wfile.write(self.video)   # like Frigate: no size and no pieces
+class Shelf(Fake):
+    """A calendar provider: {path: the file, or a function that gives it}. "to" sends visitors on, {path: address}."""
+    def __init__(self): super().__init__(); self.files, self.to = {}, {}
+    def link(self, path): return 'http://127.0.0.1:%d%s' % (self.where[2], path)
+    def answer(self, h):
+        if h.path in self.to: return h.send(302, b'', 'text/plain', Location=self.to[h.path])
+        said = self.files.get(h.path); said = said() if callable(said) else said
+        h.send(404, b'hidden words') if said is None else h.send(200, said.encode() if isinstance(said, str) else said, 'text/calendar')
+def event(title, start, end='', *more, uid=''):
+    """One event as lines. start and end are what comes after DTSTART and DTEND, like ;VALUE=DATE:20260105"""
+    return ['BEGIN:VEVENT', 'UID:' + (uid or title), 'SUMMARY:' + title, 'DTSTART' + start, *(['DTEND' + end] if end else []), 'LOCATION:hidden place', 'DESCRIPTION:hidden notes', 'ATTENDEE;CN=hidden guest:mailto:guest@hidden.example', 'URL:https://hidden.example/room', *more,
+        'BEGIN:VALARM', 'TRIGGER:-PT10M', 'DURATION:PT5M', 'SUMMARY:hidden alarm', 'END:VALARM', 'END:VEVENT']
+def file(*events, more=()): return '\r\n'.join(['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//PorchLeaf tests//EN', *more, *(line for one in events for line in one), 'END:VCALENDAR', ''])
+class Sky(Fake):
+    """Open-Meteo, with a day that is made up around the present hour."""
+    temp, code, day, ahead = 12.4, 2, 1, 0
+    codes = [2, 2, 3, 3, 61, 61, 80, 3, 1, 0, 0, 0]
+    def said(self):
+        now = time.time(); midnight = (now + self.ahead) // 86400 * 86400 - self.ahead; hours = [int(midnight + 3600 * n) for n in range(48)]; first = int((now - midnight) // 3600)
+        return {'latitude': 1.0, 'longitude': 2.0, 'timezone': 'Hidden/Place', 'current_units': {'temperature_2m': '°C'}, 'current': {'time': int(now // 900 * 900), 'interval': 900, 'temperature_2m': self.temp, 'weather_code': self.code, 'is_day': self.day},
+            'hourly': {'time': hours, 'temperature_2m': [round(self.temp - abs(n - first) * .7, 1) for n in range(48)], 'precipitation_probability': [40 if n - first in (4, 5, 6) else 0 for n in range(48)], 'weather_code': [self.codes[(n - first) % 12] for n in range(48)], 'is_day': [int(n - first < 5) for n in range(48)]},
+            'daily': {'time': [int(midnight), int(midnight + 86400)], 'temperature_2m_max': [14.6, 15.0], 'temperature_2m_min': [3.4, 4.0], 'precipitation_probability_max': [40, 10]}}
+    def answer(self, h): h.send(200, self.said())

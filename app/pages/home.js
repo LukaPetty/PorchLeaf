@@ -4,10 +4,13 @@ import {typeBox, saving, sheet, round, choice, when, count, replay} from '../par
 import blocks from './blocks.js';
 import {houseLeaf, sky, skyName, scene} from '../drawings.js';
 import {livePicture} from './live.js';
+import {dayAt, dayWord, calendarGaps, sampleWeather, weatherHours, weatherAge, hourName} from '../days.js';
+import {ago} from '../services.js';
 
+const out = (href, words, cls = '') => h('a', {href, class: cls, target: '_blank', rel: 'noopener noreferrer'}, words);   // opens another site, but only when it is tapped
 const time = at => { const d = new Date(at); return clock(d.getHours() * 60 + d.getMinutes()); };
 export default function (main, app) {
-  const {store, looks, names, cameras, cams, tiles, has, go} = app, redraw = [], leaving = [];
+  const {store, looks, names, cameras, cams, cal, sky: wx, tiles, has, go} = app, redraw = [], leaving = [];
 
   /* ---------- Head: the logo, a greeting and the bell ---------- */
   const EXTRA = tiles.filter(tile => ['checks', 'adblock', 'gamemode'].includes(tile)), {services} = app, fact = h('p', {class: 'fact'});
@@ -17,9 +20,15 @@ export default function (main, app) {
   redraw.push(() => {
     const hour = today().getHours(), you = looks.you(), unread = store.alerts().filter(a => a.unread).length;
     hello.textContent = (hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening') + (you ? ', ' + you : '');
-    const real = [store.shared ? 'Lists are shared' : '', cams ? 'cameras are real' : '', EXTRA.some(services.live) ? 'services are live' : ''].filter(Boolean).join(', '), says = real ? real + ', the rest is sample data' : 'Showing sample data'; if (fact.textContent !== says) fact.textContent = says;
+    const says = whatIsReal(); if (fact.textContent !== says) fact.textContent = says;
     badge.hidden = !unread; badge.textContent = unread > 9 ? '9+' : unread; bell.setAttribute('aria-label', unread ? count(unread, 'new alert') : 'Alerts');
   });
+  /* One true line about what is real here. Find and the bell use the calendar and the events, so those count also without a block. */
+  function whatIsReal() {
+    const real = [cams ? 'cameras' : '', cal ? 'calendar' : '', wx && tiles.includes('weather') ? 'weather' : ''].filter(Boolean), last = real.pop(), sample = !store.shared || !cal || !cams && cameras.length > 0 || !wx && tiles.includes('weather') && store.weather();
+    const parts = [store.shared ? 'lists are shared' : '', last ? (real.length ? real.join(', ') + ' and ' : '') + last + (real.length || last === 'cameras' ? ' are real' : ' is real') : '', EXTRA.some(services.live) ? 'services are live' : ''].filter(Boolean);
+    if (!parts.length) return 'Showing sample data'; const words = parts.join(', '); return words[0].toUpperCase() + words.slice(1) + (sample ? ', the rest is sample data' : '');
+  }
   function openAlerts() {
     const alerts = store.alerts(), rows = kind => alerts.filter(a => a.kind === kind), box = h('div', {class: 'results'});
     const part = (title, list, page) => { if (list.length) box.append(h('h3', {}, title), ...list.slice(0, 40).map(a => h(has(page) ? 'button' : 'div', {class: 'result', onclick: has(page) ? () => go(page, a.event ? {event: a.event} : null) : null}, h('strong', {}, a.title), h('small', {}, (a.unread ? 'New · ' : '') + (a.kind === 'event' ? clock(a.min) + ' · ' + a.camera : (a.at < Date.now() ? 'Due since ' : '') + when(a.at)))))); };
@@ -67,7 +76,7 @@ export default function (main, app) {
   }
   function find() {
     const results = h('div', {class: 'results', role: 'status'}), field = h('input', {type: 'text', class: 'line', 'aria-label': 'Find', placeholder: 'Find', maxlength: '100', autocomplete: 'off', enterkeyhint: 'search', value: box.field.value.trim().slice(0, 100)});
-    const draw = () => { const found = store.find(field.value); results.replaceChildren(...(found.length ? found.map(f => { const page = {list: 'lists', reminder: 'reminders', event: 'security', calendar: ''}[f.kind], open = page && has(page); return h(open ? 'button' : 'div', {class: 'result', onclick: open ? () => go(page, f.event ? {event: f.event} : null) : null}, h('strong', {}, f.title), h('small', {}, {list: f.where, reminder: 'Reminder', calendar: 'Calendar', event: (cams ? 'Seen today, ' : 'Sample event, ') + f.where}[f.kind] + (f.at ? ' · ' + when(f.at) : ''))); }) : [h('p', {class: 'lead'}, field.value.trim().length < 2 ? 'Type at least two letters.' : 'Nothing found')])); };
+    const draw = () => { const found = store.find(field.value); results.replaceChildren(...(found.length ? found.map(f => { const page = {list: 'lists', reminder: 'reminders', event: 'security', calendar: ''}[f.kind], open = page && has(page); return h(open ? 'button' : 'div', {class: 'result', onclick: open ? () => go(page, f.event ? {event: f.event} : null) : null}, h('strong', {}, f.title), h('small', {}, {list: f.where, reminder: 'Reminder', calendar: cal ? 'Calendar' : 'Sample calendar', event: (cams ? 'Seen today, ' : 'Sample event, ') + f.where}[f.kind] + (f.words ? ' · ' + dayWord(f.day, cal?.get().clock) + ', ' + f.words : f.at ? ' · ' + when(f.at) : ''))); }) : [h('p', {class: 'lead'}, field.value.trim().length < 2 ? 'Type at least two letters.' : 'Nothing found')])); };
     field.addEventListener('input', draw); draw(); sheet('Find', field, results);
   }
 
@@ -80,34 +89,41 @@ export default function (main, app) {
       let day = 0; const name = h('h2'), number = h('div', {class: 'n'}), first = h('strong'), more = h('span'), bars = h('span', {class: 'wk', 'aria-hidden': 'true'}, Array.from({length: 7}, () => h('i')));
       const step = h('button', {class: 'step', 'aria-label': 'Next day', onclick: () => { day = (day + 1) % 7; draw(); replay(number, 'flip'); }}, icon('fwd'));
       const el = h('section', {class: 'tile slide', 'data-kind': 'calendar'}, hit('', 'Open the week. Left and right arrows change the day', week), h('div', {class: 'tile-top'}, name, step), number, h('div', {class: 'says'}, first, more), bars);
+      const say = e => e.short || time(e.at), at = () => cal ? cal.get() : {state: 'read'};
       function draw() {
-        const all = store.calendar(), on = all.filter(e => e.day === day), next = !on.length && !day && all[0];
-        name.textContent = day ? midnight(day).toLocaleDateString([], {weekday: 'long'}) : 'Today'; number.textContent = midnight(day).getDate();
-        first.textContent = on.length ? on[0].title : day ? 'Nothing planned' : 'Clear from here';
-        more.textContent = on.length ? time(on[0].at) + (on.length > 1 ? ' · +' + (on.length - 1) + ' more' : '') : next ? midnight(next.day).toLocaleDateString([], {weekday: 'short'}) + ' ' + time(next.at) + ' · ' + next.title : '';
+        const view = at(), all = store.calendar(), on = all.filter(e => e.day === day), next = !on.length && !day && all[0], date = d => dayAt(d, view.clock), gaps = cal ? calendarGaps(view) : [];
+        name.textContent = day ? date(day).long : 'Today'; number.textContent = date(day).number;
+        first.textContent = on.length ? on[0].title : view.state === 'waiting' ? 'Looking…' : view.state === 'unknown' ? 'Can’t be read' : gaps.length ? 'Nothing found' : day ? 'Nothing planned' : 'Clear from here';
+        more.textContent = [on.length ? say(on[0]) + (on.length > 1 ? ' · +' + (on.length - 1) + ' more' : '') : next ? date(next.day).short + ' ' + say(next) + ' · ' + next.title : '', gaps.length && view.state === 'read' ? (view.why ? 'Read ' + ago(view.age) : 'Not all of it is here') : ''].filter(Boolean).join(' · ');
         [...bars.children].forEach((bar, i) => { bar.className = i === day ? 'on' : all.some(e => e.day === i) ? 'ev' : ''; });
       }
       function week() {
-        const all = store.calendar();
-        sheet('This week', h('div', {class: 'results'}, Array.from({length: 7}, (_, d) => { const on = all.filter(e => e.day === d); return [h('h3', {}, dayName(d)), ...(on.length ? on.map(e => h('div', {class: 'result'}, h('strong', {}, e.title), h('small', {}, time(e.at)))) : [h('div', {class: 'result'}, h('small', {}, 'Nothing planned'))])]; }).flat()), h('p', {class: 'lead'}, 'Sample calendar'));
+        const view = at(), all = store.calendar(), gaps = cal ? calendarGaps(view) : [], days = h('div', {class: 'results'}, Array.from({length: 7}, (_, d) => { const on = all.filter(e => e.day === d); return [h('h3', {}, dayWord(d, view.clock)), ...(on.length ? on.map(e => h('div', {class: 'result'}, h('strong', {}, e.title), h('small', {}, (e.words || time(e.at)) + (e.name ? ' · ' + e.name : '')))) : [h('div', {class: 'result'}, h('small', {}, gaps.length ? 'Nothing found' : 'Nothing planned'))])]; }).flat());
+        sheet('This week', ...gaps.map(words => h('p', {class: 'note'}, words)), view.state === 'read' ? days : view.state === 'waiting' ? h('p', {class: 'lead'}, 'Looking…') : null, h('p', {class: 'lead'}, cal ? 'Change events in your calendar app. This only shows them.' : 'Sample calendar'));
       }
       slide(el, 18, () => day, n => { day = n; draw(); }, () => 6); redraw.push(draw); return el;
     },
     weather() {
-      const w = store.weather(); if (!w) return null;
-      let hour = 0; const hours = w.hours.slice(0, 12), name = h('h2'), big = h('div', {class: 'n'}), art = h('span', {class: 'art'}), words = h('strong'), small = h('small'), bars = h('span', {class: 'hrs', 'aria-hidden': 'true'}, hours.map(() => h('i')));
-      const temps = hours.map(x => Number(x.temp) || 0), low = Math.min(...temps), span = Math.max(1, Math.max(...temps) - low);
-      const clockAt = i => { const d = today(); d.setHours(d.getHours() + i, 0, 0, 0); return d; }, label = i => clockAt(i).toLocaleTimeString([], {hour: 'numeric'});
-      const night = i => { const x = clockAt(i).getHours(); return x < 6 || x > 19; };
-      const step = h('button', {class: 'step', 'aria-label': 'Next hour', onclick: () => { hour = (hour + 1) % hours.length; draw(); replay(big, 'flip'); }}, icon('fwd'));
-      const el = h('section', {class: 'tile slide', 'data-kind': 'weather'}, hit('', 'Open the hours. Left and right arrows change the hour', open), h('div', {class: 'tile-top'}, name, step), h('div', {class: 'temp'}, big, art), h('div', {class: 'says'}, words, small), bars);
+      const sample = store.weather(); if (!wx && !sample) return null;
+      let hour = 0, hours = []; const look = () => { const view = wx ? wx.get() : sampleWeather(sample); hours = weatherHours(view); if (hour >= hours.length) hour = 0; return view; };
+      const name = h('h2'), big = h('div', {class: 'n'}), art = h('span', {class: 'art'}), words = h('strong'), small = h('small'), bars = h('span', {class: 'hrs', 'aria-hidden': 'true'}, Array.from({length: 12}, () => h('i')));
+      const step = h('button', {class: 'step', 'aria-label': 'Next hour', onclick: () => { if (hours.length) hour = (hour + 1) % hours.length; draw(); replay(big, 'flip'); }}, icon('fwd'));
+      const el = h('section', {class: 'tile slide', 'data-kind': 'weather'}, hit('', 'Open the hours. Left and right arrows change the hour', open), h('div', {class: 'tile-top'}, name, step), h('div', {class: 'temp'}, big, art), h('div', {class: 'says'}, words, small), wx ? h('div', {class: 'foot'}, bars, out('https://open-meteo.com/', 'Open-Meteo', 'source')) : bars);
       function draw() {
-        name.textContent = hour ? label(hour) : w.place || 'Weather'; big.textContent = temps[hour] + '°'; art.replaceChildren(sky(hours[hour].sky, night(hour)));
-        words.textContent = skyName(hours[hour].sky); small.textContent = 'H ' + w.high + '° · L ' + w.low + '° · ' + w.rain + '% rain';
-        [...bars.children].forEach((bar, i) => { bar.className = (i === hour ? 'on ' : '') + 'h' + Math.round((temps[i] - low) / span * 5); });
+        const view = look(), x = hours[hour]; step.hidden = !x;
+        if (!x) { name.textContent = 'Weather'; big.textContent = '–'; art.replaceChildren(); delete art.dataset.is; words.textContent = view.state === 'unknown' ? 'Unknown' : 'Looking…'; small.textContent = view.state === 'unknown' ? view.why : ''; for (const bar of bars.children) bar.className = ''; return; }
+        const temps = hours.map(one => one.temp), low = Math.min(...temps), span = Math.max(1, Math.max(...temps) - low), old = weatherAge(view), is = x.sky + x.night;
+        name.textContent = hour ? hourName(x.at, view.clock) : view.place || 'Weather'; big.textContent = x.temp + '°'; if (art.dataset.is !== is) { art.dataset.is = is; art.replaceChildren(sky(x.sky, x.night)); }
+        words.textContent = skyName(x.sky); small.textContent = (old ? 'Read ' + old + ' · ' : '') + 'H ' + view.high + '° · L ' + view.low + '°' + (view.rain === null ? '' : ' · ' + view.rain + '% rain');
+        [...bars.children].forEach((bar, i) => { bar.className = i < temps.length ? (i === hour ? 'on ' : '') + 'h' + Math.round((temps[i] - low) / span * 5) : ''; });
       }
-      function open() { sheet('Sample weather', h('div', {class: 'results'}, hours.map((x, i) => h('div', {class: 'result across'}, h('strong', {}, i ? label(i) : 'Now'), h('small', {}, skyName(x.sky)), h('b', {}, temps[i] + '°' + (w.unit || '')))))); }
-      slide(el, 14, () => hour, n => { hour = n; draw(); }, () => hours.length - 1); redraw.push(draw); return el;
+      function open() {
+        const view = look(), rows = h('div', {class: 'results'}, hours.map((x, i) => h('div', {class: 'result across'}, h('strong', {}, i ? hourName(x.at, view.clock) : 'Now'), h('small', {}, skyName(x.sky) + (x.rain ? ', ' + x.rain + '% chance' : '')), h('b', {}, x.temp + '°' + (view.unit || '')))));
+        if (!wx) return sheet('Sample weather', rows);
+        sheet(hours.length ? 'Weather in ' + view.place : 'Weather', view.why ? h('p', {class: 'note'}, view.why + (hours.length ? ' This is from ' + ago(view.age) + '.' : '')) : null, hours.length ? rows : view.why ? null : h('p', {class: 'lead'}, 'Looking…'),
+          h('p', {class: 'lead'}, 'A forecast can be wrong. Don’t rely on this page for storm warnings.'), h('p', {class: 'fine'}, out('https://open-meteo.com/', 'Weather data by Open-Meteo.com'), ', ', out('https://creativecommons.org/licenses/by/4.0/', 'CC BY 4.0'), ', rounded and shortened here.'));
+      }
+      slide(el, 14, () => hour, n => { hour = n; draw(); }, () => Math.max(0, hours.length - 1)); redraw.push(draw); return el;
     },
     lists() {
       if (!names.length) return null;
@@ -161,7 +177,7 @@ export default function (main, app) {
   grid.append(...tiles.map(tile => make[tile]()).filter(Boolean)); main.append(grid);
 
   const draw = () => { for (const part of redraw) part(); };
-  draw(); const stops = [store.watch(draw), EXTRA.length ? services.watch(draw) : () => {}, cams ? cams.watch(draw) : () => {}, ...leaving], timer = setInterval(draw, 30000), seen = () => { if (!document.hidden) draw(); };
+  draw(); const stops = [store.watch(draw), EXTRA.length ? services.watch(draw) : () => {}, ...[cams, cal, tiles.includes('weather') ? wx : null].filter(Boolean).map(one => one.watch(draw)), ...leaving], timer = setInterval(draw, 30000), seen = () => { if (!document.hidden) draw(); };
   document.addEventListener('visibilitychange', seen);
   return () => { for (const stop of stops) stop(); clearInterval(timer); document.removeEventListener('visibilitychange', seen); };
 }

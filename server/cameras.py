@@ -120,17 +120,7 @@ class Cameras(Service):
 
     # ---------- What is going on ----------
     def midnight(self): return datetime.datetime.now(self.zone).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    def clock(self):
-        """The home's clock, so a phone in another time zone shows the same times as the events do: [[since when, minutes ahead of UTC], ...]
-        in milliseconds, from a week ago until two days from now."""
-        def ahead(at): there = datetime.datetime.fromtimestamp(at, self.zone); return int((there if self.zone else there.astimezone()).utcoffset().total_seconds() // 60)
-        now, step = int(time.time()), 21600; steps = [[(now - 7 * 86400) * 1000, ahead(now - 7 * 86400)]]
-        for end in range(now - 7 * 86400 + step, now + 2 * 86400 + 1, step):
-            if ahead(end) == steps[-1][1]: continue
-            low, high = end - step, end   # the clocks change in here
-            while high - low > 1: middle = (low + high) // 2; low, high = (middle, high) if ahead(middle) == steps[-1][1] else (low, middle)
-            steps.append([high * 1000, ahead(high)])
-        return steps
+    def clock(self): return services.home_clock(self.zone, 7, 2)
     def read(self, until):
         start, now, mine = self.midnight(), time.time(), {one.frigate: one for one in self.cameras.values()}
         seen = part(self.json('/api/stats', until), 'cameras', dict); live, events = {}, {}
