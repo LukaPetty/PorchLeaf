@@ -2,7 +2,7 @@
 
 The open version of the dashboard from my home AI.
 
-**A colorful home page for your own home AI, made to be changed.**
+**A colorful home page for your household, made to be changed. Link your own AI chat if you have one.**
 
 This is the look of [Myka](https://github.com/LukaPetty/myka), the private AI I built for my household, as a small project you can run yourself. It has six pages: Home, Chat, Security, Lists, Reminders and Settings. It works on a phone and on a computer.
 
