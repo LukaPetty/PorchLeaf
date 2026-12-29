@@ -4,7 +4,7 @@ The open version of the dashboard from my home AI.
 
 **A colorful home page for your household, made to be changed. Connect the AI you run at home if you have one.**
 
-This is the look of [Myka](https://github.com/LukaPetty/myka), the private AI I built for my household, as a small project you can run yourself. It has six pages: Home, Chat, Security, Lists, Reminders and Settings. It works on a phone and on a computer.
+This is the look of [Myka](https://github.com/Myka-ai-dev/myka), the private AI I built for my household, as a small project you can run yourself. It has six pages: Home, Chat, Security, Lists, Reminders and Settings. It works on a phone and on a computer.
 
 It's a starter. Until you connect something, everything it shows is made up.
 
@@ -173,7 +173,7 @@ Frigate's port 5000 works too, without a user, a password or a fingerprint. But 
 
 ### Connect TwoKnock
 
-[TwoKnock](https://github.com/LukaPetty/TwoKnock) sends the phone alerts. It can ask PorchLeaf what is paused, muted or private.
+[TwoKnock](https://github.com/Myka-ai-dev/TwoKnock) sends the phone alerts. It can ask PorchLeaf what is paused, muted or private.
 
 1. Add `feed = 8190` to the `[cameras]` part and restart the server. Any free port from 1024 up will do.
 2. Give TwoKnock the address the terminal shows: `ALERT_CONTROL_URL=http://127.0.0.1:8190/alerts`
