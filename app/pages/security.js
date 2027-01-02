@@ -48,7 +48,7 @@ export default function (main, app) {
   main.append(top.el, h('p', {class: 'note'}, h('strong', {}, 'These are drawings, not cameras.'), ' This page is not a security system. It watches nothing and warns nobody.'), cams);
   if (events.length) main.append(h('h2', {class: 'over'}, 'Sample day', h('span', {}, count(events.length, 'event'))), day.scrub, day.row, filters, rows);
   else main.append(empty('No sample events'));
-  main.append(h('h2', {class: 'over'}, 'Mode'), modes, h('p', {class: 'lead'}, 'The mode decides which sample events count as alerts under the bell. Nothing is armed.'));
+  main.append(h('h2', {class: 'over'}, 'Security mode'), modes, h('p', {class: 'lead'}, 'The mode decides which sample events count as alerts under the bell. Nothing is armed.'));
   group(filters); group(modes); day.draw(); draw();
   const asked = handed && events.find(e => e.id === handed.event); if (asked) play(asked);
   return store.watch(draw);

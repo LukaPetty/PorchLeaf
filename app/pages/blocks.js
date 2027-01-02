@@ -40,7 +40,7 @@ export default function ({services, person}, redraw) {
         if (key !== last) { last = key; rows.replaceChildren(...say.rows.map(r => h('div', {class: 'result check'}, h('strong', {}, r.name), h('small', {}, r.words + (r.when ? ' · ' + r.when : ''))))); }
       }, card(s), rows, footnote('This comes from your Uptime Kuma status page and can be a minute or two behind. A paused check shows as not checked lately.'));
     }
-    return tile('checks', 'Services', sayChecks, open);
+    return tile('checks', 'Service checks', sayChecks, open);
   }
 
   function adblock() {
