@@ -106,7 +106,7 @@ export default function (main, {cams, handed, person}) {
     much.hidden = !view.more || !long && wanted.length > FIRST; put(much, 'Only the newest ' + all.length + ' are shown here. The rest is in Frigate.');
   }
 
-  /* ---------- Phone alerts and privacy: everyone sees the state, only the owner has the buttons ---------- */
+  /* ---------- TwoKnock (the phone alerts) and privacy: everyone sees the state, only the owner has the buttons ---------- */
   let busy = false;
   async function change(what, done) { if (busy) return; busy = true; draw(); try { await cams.change(what); toast(done); } catch (error) { toast(error.message); } finally { busy = false; draw(); } }
   const big = h('strong', {class: 'what'}), line = h('p'), pause = (minutes, name, done) => h('button', {class: 'b', onclick: () => change({do: 'pause', minutes}, done)}, name);
@@ -134,7 +134,7 @@ export default function (main, {cams, handed, person}) {
     if (handed && view.state === 'read') { const e = view.events.find(x => x.id === handed.event); handed = null; if (e) play(e); }
   }
   main.append(top.el, h('p', {class: 'note'}, h('strong', {}, 'This page is not a security system.'), ' It shows what Frigate saw, and it can miss things.'), strip, h('h2', {class: 'over'}, 'Today', total), none, today,
-    h('h2', {class: 'over'}, 'Phone alerts'), alerts, h('h2', {class: 'over'}, 'Each camera'), each, h('p', {class: 'lead'}, own ? 'What happened while a camera was private stays hidden here, also after you show it again.' : 'Only the owner can change this.'));
+    h('h2', {class: 'over'}, 'TwoKnock'), h('p', {class: 'lead'}, 'TwoKnock sends the camera alerts to your phone.'), alerts, h('h2', {class: 'over'}, 'Each camera'), each, h('p', {class: 'lead'}, own ? 'What happened while a camera was private stays hidden here, also after you show it again.' : 'Only the owner can change this.'));
   draw(); const stop = cams.watch(draw), timer = setInterval(drawControls, 15000);
   return () => { stop(); clearInterval(timer); for (const tile of tiles.values()) tile.stop(); };
 }
